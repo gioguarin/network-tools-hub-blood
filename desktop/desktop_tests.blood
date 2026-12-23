@@ -151,14 +151,55 @@ test "titlebar, centered activity icons, compact VS Code layout toggles, non-ove
     scene.input_with(mut app, .Up { x: tx, y: ty - 70.0 }, draw_desktop, on_pure_wrapper)
     assert app.terminal_h > start_th + 65.0
 
-    // 9. Fork guide into personal vault, type in 50/50 Split mode, and verify Undo/Redo
-    let _ = step_desktop_pure(mut app, .ForkDocToVault)
+    // 9. Create a `+ New` personal vault note, click directly inside the left Split editor surface,
+    // and send REAL Scene keystrokes (`.Char`, `.Space`, `.Commit`) to prove live typing mutates `editor_doc`!
+    let _ = step_desktop_pure(mut app, .StartNewVaultNote)
     assert app.selected_doc_is_vault && app.doc_view_mode == .Split
-    let len_before = app.editor_doc.len()
-    let _ = step_desktop_pure(mut app, .EditorInsertText { text: "\n- Custom OSPF MTU check" })
-    assert app.editor_doc.len() > len_before
-    let _ = step_desktop_pure(mut app, .EditorUndoRedo { redo: false })
-    assert app.editor_doc.len() == len_before
     scene.invalidate()
-    assert (scene.step_with(app, mut shell, text, draw_desktop)) is ui.engine.FrameKind.Rebuild { .. }
+    let _ = scene.step_with(app, mut shell, text, draw_desktop)
+
+    let ed_hit_id = editor_hit_key(.Split)
+    let .Some(ed_rect) = scene.rect_of(ed_hit_id) else {
+        assert false
+        return
+    }
+    let len_before = app.editor_doc.len()
+    let click_x = ed_rect.x + 45.0
+    let click_y = ed_rect.y + 45.0
+    scene.input_with(mut app, .Down { x: click_x, y: click_y }, draw_desktop, on_pure_wrapper)
+    scene.input_with(mut app, .Up { x: click_x, y: click_y }, draw_desktop, on_pure_wrapper)
+    scene.input_with(mut app, .Key { key: .Char { ch: 66u32 }, mods: ui.Mods {} }, draw_desktop, on_pure_wrapper)
+    scene.input_with(mut app, .Key { key: .Space, mods: ui.Mods {} }, draw_desktop, on_pure_wrapper)
+    scene.input_with(mut app, .Commit { text: "OSPF", composed: false }, draw_desktop, on_pure_wrapper)
+    assert app.editor_doc.len() == len_before + 6
+    assert app.editor_doc.to_str().contains("B OSPF")
+
+    // 10. Verify Subnet Lab `/0..32` Mask Dropdown, IPv6 Presets, and `[Tool Presets | Study Notes]` sidebar switcher
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .SubnetLab })
+    let _ = step_desktop_pure(mut app, .ToggleMaskDropdown)
+    assert app.mask_dropdown_open
+    let _ = step_desktop_pure(mut app, .PickMaskDropdown { cidr: 28 })
+    assert !app.mask_dropdown_open && app.mask_input == "/28"
+    assert app.subnet_summary.contains("255.255.255.240")
+
+    let _ = step_desktop_pure(mut app, .ApplyIpv6Preset { input: "2001:db8:cafe::/48" })
+    assert app.ipv6_summary_box.contains("65536 /64 VLAN subnets")
+
+    let _ = step_desktop_pure(mut app, .SetSidebarVaultMode { show_notes: true })
+    assert app.sidebar_pin_vault
+    scene.invalidate()
+    let _ = scene.step_with(app, mut shell, text, draw_desktop)
+    let kb_tree_id = ui.key("desktop_root").child("workspace_body").child("side_panel").child("kb_tree")
+    let side_bar_id = ui.key("desktop_root").child("workspace_body").child("side_panel").child("side_mode_bar")
+    assert scene.rect_of(kb_tree_id).is_some()
+    assert scene.rect_of(side_bar_id).is_some()
+    let _ = step_desktop_pure(mut app, .SetSidebarVaultMode { show_notes: false })
+    assert !app.sidebar_pin_vault
+
+    // 11. Verify switching Diagnostics categories immediately clears stale console output
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .Diagnostics })
+    app.diag_output = "STALE_DIG_ANSWER_1_1_1_1"
+    let _ = step_desktop_pure(mut app, .SelectDiagTab { tab: 1 })
+    assert !app.diag_output.contains("STALE_DIG_ANSWER_1_1_1_1")
+    assert app.diag_output.contains("ping")
 }

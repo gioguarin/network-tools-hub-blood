@@ -1055,6 +1055,22 @@ pub fn draw_obsidian_explorer_sidebar(
     let pri_sm_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: 5.0 }
 
     v.col("side_panel", ui.Box { w: .Fixed(s.sidebar_w), h: .Fill, style: side_st }) { mut v =>
+        // If viewing a specialized tool (Subnet, Drills, Diagnostics), keep a 2-way switcher at top so user can flip back to Tool Presets anytime!
+        if s.section is .SubnetLab | .PracticeDrills | .Diagnostics {
+            let sw_wrap = v.style(ui.Style {
+                pad: ui.Insets.xy(10.0, 7.0),
+                bg: .Some(p.header_bg),
+                border_w: 1.0,
+                border: .Some(p.border),
+            })
+            v.row("side_mode_bar", ui.Box { w: .Fill, h: .Hug, align: .Center, style: sw_wrap }) { mut v =>
+                let tabs: [str; 2] = ["Tool Presets", "Study Notes"]
+                ui.kit.segments(mut v, "side_seg", tabs, 1u64, s.sidebar_w - 22.0, kth, { ix =>
+                    DesktopMsg.SetSidebarVaultMode { show_notes: ix == 1u64 }
+                })
+            }
+        }
+
         // Explorer Header
         v.row("exp_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0, style: top_hdr_st }) { mut v =>
             v.text("t", "KNOWLEDGE VAULT", sec_lbl)
@@ -1490,6 +1506,22 @@ priv fn draw_markdown_rendered_pane(
 // Multiline Raw Markdown Editor Pane (`Edit` & Left Side of `Split`)
 // ============================================================================
 
+pub fn editor_hit_key(mode: DocViewMode) -> ui.Id {
+    let ws = ui.key("desktop_root")
+        .child("workspace_body")
+        .child("main_column")
+        .child("obsidian_workspace")
+    if mode is .Edit {
+        ws.child("md_editor_focus").child("md_editor_scroll").child("md_editor_hit")
+    } else {
+        ws.child("md_split_panes")
+            .child("split_left")
+            .child("md_editor_focus")
+            .child("md_editor_scroll")
+            .child("md_editor_hit")
+    }
+}
+
 priv fn draw_markdown_multiline_editor_pane(
     s: DesktopApp,
     mut v: ui.View<DesktopMsg>,
@@ -1517,134 +1549,157 @@ priv fn draw_markdown_multiline_editor_pane(
 
     v.col("md_editor_focus", ui.Box { w: .Fill, h: .Fill, style: outer_st }) { mut v =>
         v.row("ed_status", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0, style: hint_bar_st }) { mut v =>
-            let foc_str = if s.editor_focused { "EDITING ACTIVE (Cmd+Z Undo | Cmd+S Save)" } else { "CLICK ANY LINE TO EDIT MARKDOWN" }
+            let foc_str = if s.editor_focused { "EDITING ACTIVE (Type freely | Arrows move | Cmd+Z Undo | Cmd+S Save)" } else { "CLICK BELOW TO FOCUS MARKDOWN EDITOR" }
             v.text("fh", foc_str, hint_lbl)
             v.space()
             v.text("lc", "${s.editor_doc.line_count()} lines", hint_lbl)
         }
 
-        v.scroll("md_editor_scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 10.0) }) }) { mut v =>
-            let line_start: u64 = 0
-            let line_no: u64 = 0
-            let n = raw_text.len()
-            loop {
-                let line_end = line_start
-                while line_end < n && raw_text.byte(line_end) != '\n' {
-                    line_end += 1
-                }
-                let has_caret = caret >= line_start && caret <= line_end
-                let display_line = if has_caret && s.editor_focused
-                    && raw_text.is_char_boundary(line_start)
-                    && raw_text.is_char_boundary(caret)
-                    && raw_text.is_char_boundary(line_end)
-                {
-                    "${raw_text[line_start..caret]}|${raw_text[caret..line_end]}"
-                } else if raw_text.is_char_boundary(line_start) && raw_text.is_char_boundary(line_end) {
-                    let sl = "${raw_text[line_start..line_end]}"
-                    if sl.is_empty() { " " } else { sl }
-                } else {
-                    " "
-                }
-
-                let row_bg = if has_caret && s.editor_focused {
-                    p.selection_bg.with_alpha(0.35)
-                } else {
-                    ui.Color.clear()
-                }
-                let row_st = v.style(ui.Style {
-                    pad: ui.Insets.xy(6.0, 2.0),
-                    radius: 3.0,
-                    bg: .Some(row_bg),
-                    hover_bg: .Some(p.hover_bg),
-                })
-                let num_str = if line_no + 1 < 10 {
-                    "  ${line_no + 1}"
-                } else if line_no + 1 < 100 {
-                    " ${line_no + 1}"
-                } else {
-                    "${line_no + 1}"
-                }
-                let trimmed = display_line.trim()
-                let st_ln = if trimmed.starts_with("#") {
-                    heading_txt
-                } else if trimmed == "---" || trimmed.starts_with("```") {
-                    meta_txt
-                } else {
-                    line_txt
-                }
-                let click_ln = line_no
-                v.row("ed_ln_$line_no", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 10.0, style: row_st }) { mut v =>
-                    v.on_click(.EditorClickLine { line: click_ln })
-                    v.col("gc", ui.Box { w: .Fixed(28.0), h: .Hug }) { mut v =>
-                        v.text("g", num_str, gutter_txt)
+        v.scroll("md_editor_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // `md_editor_hit` has ZERO child `.Control` (`on_click`) nodes so clicking ANYWHERE inside
+            // the editor surface focuses `md_editor_hit` and routes all keystrokes directly here!
+            v.col("md_editor_hit", ui.Box {
+                w: .Fill,
+                h: .Hug,
+                min_h: 540.0,
+                gap: 1.0,
+                style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 10.0) }),
+            }) { mut v =>
+                let line_start: u64 = 0
+                let line_no: u64 = 0
+                let n = raw_text.len()
+                loop {
+                    let line_end = line_start
+                    while line_end < n && raw_text.byte(line_end) != '\n' {
+                        line_end += 1
                     }
-                    v.col("tc", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                        v.text("t", display_line, st_ln)
+                    let has_caret = caret >= line_start && caret <= line_end
+                    let display_line = if has_caret && s.editor_focused
+                        && raw_text.is_char_boundary(line_start)
+                        && raw_text.is_char_boundary(caret)
+                        && raw_text.is_char_boundary(line_end)
+                    {
+                        "${raw_text[line_start..caret]}|${raw_text[caret..line_end]}"
+                    } else if raw_text.is_char_boundary(line_start) && raw_text.is_char_boundary(line_end) {
+                        let sl = "${raw_text[line_start..line_end]}"
+                        if sl.is_empty() { " " } else { sl }
+                    } else {
+                        " "
                     }
-                }
 
-                if line_end >= n {
-                    break
+                    let row_bg = if has_caret && s.editor_focused {
+                        p.selection_bg.with_alpha(0.38)
+                    } else {
+                        ui.Color.clear()
+                    }
+                    let row_st = v.style(ui.Style {
+                        pad: ui.Insets.xy(6.0, 2.0),
+                        radius: 3.0,
+                        bg: .Some(row_bg),
+                    })
+                    let num_str = if line_no + 1 < 10 {
+                        "  ${line_no + 1}"
+                    } else if line_no + 1 < 100 {
+                        " ${line_no + 1}"
+                    } else {
+                        "${line_no + 1}"
+                    }
+                    let trimmed = display_line.trim()
+                    let st_ln = if trimmed.starts_with("#") {
+                        heading_txt
+                    } else if trimmed == "---" || trimmed.starts_with("```") {
+                        meta_txt
+                    } else {
+                        line_txt
+                    }
+                    v.row("ed_ln_$line_no", ui.Box { w: .Fill, h: .Fixed(21.0), align: .Center, gap: 10.0, style: row_st }) { mut v =>
+                        v.col("gc", ui.Box { w: .Fixed(28.0), h: .Hug }) { mut v =>
+                            v.text("g", num_str, gutter_txt)
+                        }
+                        v.col("tc", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            v.text("t", display_line, st_ln)
+                        }
+                    }
+
+                    if line_end >= n {
+                        break
+                    }
+                    line_start = line_end + 1
+                    line_no += 1
                 }
-                line_start = line_end + 1
-                line_no += 1
             }
-        }
-    }
-    v.on_input({ move ev: ui.InputEvent =>
-        match ev.kind {
-            .Down { button, .. } => {
-                if button is .Left {
-                    ui.Reply.Send(DesktopMsg.EditorFocus { focused: true })
-                } else {
-                    ui.Reply.Pass
-                }
-            }
-            .Focus => ui.Reply.Send(DesktopMsg.EditorFocus { focused: true }),
-            .Blur => ui.Reply.Send(DesktopMsg.EditorFocus { focused: false }),
-            .Text { text } => {
-                if ev.mods.cmd || ev.mods.ctrl {
-                    ui.Reply.Pass
-                } else {
-                    ui.Reply.Send(DesktopMsg.EditorInsertText { text })
-                }
-            }
-            .Key { key, .. } => {
-                if ev.mods.cmd {
-                    match key {
-                        .Char { ch } => {
-                            if ch == 115u32 || ch == 83u32 {
-                                ui.Reply.Send(DesktopMsg.SaveEditorNote)
-                            } else if ch == 122u32 || ch == 90u32 {
-                                ui.Reply.Send(DesktopMsg.EditorUndoRedo { redo: ev.mods.shift })
+            v.on_input({ move ev: ui.InputEvent =>
+                match ev.kind {
+                    .Down { button, .. } => {
+                        if button is .Left {
+                            let rel_y = ev.y - ev.rect.y - 10.0
+                            let clicked_ln: u64 = if !std.f32.is_finite(rel_y) || rel_y <= 0.0 {
+                                0u64
                             } else {
-                                ui.Reply.Pass
+                                (rel_y / 22.0).to_u64()
+                            }
+                            ui.Reply.Send(DesktopMsg.EditorClickLine { line: clicked_ln })
+                        } else {
+                            ui.Reply.Pass
+                        }
+                    }
+                    .Focus => ui.Reply.Send(DesktopMsg.EditorFocus { focused: true }),
+                    .Blur => ui.Reply.Send(DesktopMsg.EditorFocus { focused: false }),
+                    .Text { text } => {
+                        if ev.mods.cmd || ev.mods.ctrl {
+                            ui.Reply.Pass
+                        } else {
+                            ui.Reply.Send(DesktopMsg.EditorInsertText { text })
+                        }
+                    }
+                    .Key { key, .. } => {
+                        if ev.mods.cmd {
+                            match key {
+                                .Char { ch } => {
+                                    if ch == 115u32 || ch == 83u32 {
+                                        ui.Reply.Send(DesktopMsg.SaveEditorNote)
+                                    } else if ch == 122u32 || ch == 90u32 {
+                                        ui.Reply.Send(DesktopMsg.EditorUndoRedo { redo: ev.mods.shift })
+                                    } else {
+                                        ui.Reply.Pass
+                                    }
+                                }
+                                .Left => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineStart }),
+                                .Right => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineEnd }),
+                                _ => ui.Reply.Pass,
+                            }
+                        } else if ev.mods.ctrl {
+                            ui.Reply.Pass
+                        } else {
+                            match key {
+                                .Enter => ui.Reply.Send(DesktopMsg.EditorNewline),
+                                .Tab => ui.Reply.Send(DesktopMsg.EditorInsertText { text: "  " }),
+                                .Space => ui.Reply.Send(DesktopMsg.EditorInsertText { text: " " }),
+                                .Char { ch } => {
+                                    if ch >= 32u32 && ch != 127u32 {
+                                        ui.Reply.Send(DesktopMsg.EditorInsertText { text: std.text.from_scalar(ch) })
+                                    } else {
+                                        ui.Reply.Pass
+                                    }
+                                }
+                                .Backspace => ui.Reply.Send(DesktopMsg.EditorDelete { forward: false }),
+                                .Delete => ui.Reply.Send(DesktopMsg.EditorDelete { forward: true }),
+                                .Left => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LeftChar }),
+                                .Right => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .RightChar }),
+                                .Home => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineStart }),
+                                .End => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineEnd }),
+                                .Up => ui.Reply.Send(DesktopMsg.EditorMoveVert { down: false }),
+                                .Down => ui.Reply.Send(DesktopMsg.EditorMoveVert { down: true }),
+                                _ => ui.Reply.Pass,
                             }
                         }
-                        .Left => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineStart }),
-                        .Right => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineEnd }),
-                        _ => ui.Reply.Pass,
                     }
-                } else {
-                    match key {
-                        .Enter => ui.Reply.Send(DesktopMsg.EditorNewline),
-                        .Tab => ui.Reply.Send(DesktopMsg.EditorInsertText { text: "  " }),
-                        .Backspace => ui.Reply.Send(DesktopMsg.EditorDelete { forward: false }),
-                        .Delete => ui.Reply.Send(DesktopMsg.EditorDelete { forward: true }),
-                        .Left => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LeftChar }),
-                        .Right => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .RightChar }),
-                        .Home => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineStart }),
-                        .End => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineEnd }),
-                        .Up => ui.Reply.Send(DesktopMsg.EditorMoveVert { down: false }),
-                        .Down => ui.Reply.Send(DesktopMsg.EditorMoveVert { down: true }),
-                        _ => ui.Reply.Pass,
-                    }
+                    .Wheel { .. } => ui.Reply.Pass,
+                    _ => ui.Reply.Pass,
                 }
-            }
-            .Wheel { .. } => ui.Reply.Pass,
-            _ => ui.Reply.Pass,
+            })
         }
-    })
+    }
 }
 
 // ============================================================================
@@ -1886,15 +1941,45 @@ pub fn draw_tag_grid_workspace(
             sub,
         )
 
-        // All Vault Tags Filter Cloud (chunked rows of 6 `w: .Hug` pills)
+        // Compact Topic Tag Filter Bar (shows Top 6 tags by default so Document Cards stay front & center, with `+ Show All` expand!)
         if !s.tag_catalog.is_empty() {
-            v.col("tag_cloud", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: filter_card_st }) { mut v =>
-                v.text("cl_hdr", "FILTER BY TOPIC TAG (${s.tag_catalog.len()} TAGS)", sec_lbl)
+            let total_tags = s.tag_catalog.len()
+            let shown_n = if s.tag_cloud_expanded {
+                total_tags
+            } else {
+                std.num.min<u64>(6u64, total_tags)
+            }
+            v.col("tag_cloud", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: filter_card_st }) { mut v =>
+                v.row("cl_hdr_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    v.text("cl_hdr", "QUICK TOPIC FILTER", sec_lbl)
+                    // If the active tag isn't inside the top 6 collapsed tags, show it right here so it's always visible!
+                    if !s.tag_cloud_expanded && !s.active_tag_filter.is_empty() {
+                        let in_top = for ti in 0..shown_n {
+                            if s.tag_catalog[ti].tag == s.active_tag_filter {
+                                break true
+                            }
+                        } else {
+                            false
+                        }
+                        if !in_top {
+                            draw_clickable_tag_pill(mut v, "act_extra_tg", s.active_tag_filter, .None, true, p)
+                        }
+                    }
+                    v.space()
+                    if total_tags > 6u64 {
+                        let exp_lbl = if s.tag_cloud_expanded {
+                            "Collapse Tags"
+                        } else {
+                            "+ Show All ($total_tags Tags)"
+                        }
+                        ui.kit.button(mut v, "btn_exp_tags", exp_lbl, sec_btn, kth, .ToggleTagCloudExpand)
+                    }
+                }
                 let per_row: u64 = 6
                 let r: u64 = 0
-                while r * per_row < s.tag_catalog.len() {
+                while r * per_row < shown_n {
                     let start = r * per_row
-                    let end = std.num.min<u64>(start + per_row, s.tag_catalog.len())
+                    let end = std.num.min<u64>(start + per_row, shown_n)
                     v.row("tc_row_$r", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 7.0 }) { mut v =>
                         for ti in start..end {
                             let tc = s.tag_catalog[ti]

@@ -1,0 +1,390 @@
+namespace net_hub
+
+@derive(Copy, Eq, Show)
+pub enum Ipv6ParseError {
+    EmptyInput
+    InvalidPrefix
+    TooManyDoubleColons
+    TooManyHextets
+    TooFewHextets
+    InvalidHexGroup
+}
+
+@derive(Eq, Show)
+pub struct Ipv6InspectInfo {
+    pub input: str
+    pub prefix_len: u64
+    pub hextets: [u16; 8]
+    pub network_hextets: [u16; 8]
+    pub compressed: str
+    pub expanded: str
+    pub network_compressed: str
+    pub solicited_node_multicast: str
+    pub scope_label: str
+    pub slash64_capacity: str
+    pub study_note: str
+}
+
+priv fn hex_digit_val(b: u8) -> Option<u16> {
+    if b >= '0' && b <= '9' {
+        .Some((b - '0').to_u16())
+    } else if b >= 'a' && b <= 'f' {
+        .Some((b - 'a' + 10u8).to_u16())
+    } else if b >= 'A' && b <= 'F' {
+        .Some((b - 'A' + 10u8).to_u16())
+    } else {
+        .None
+    }
+}
+
+priv fn parse_hextet(group: str) -> u16 fails { Ipv6ParseError } {
+    let g = group.trim()
+    if g.is_empty() || g.len() > 4 {
+        fail Ipv6ParseError.InvalidHexGroup
+    }
+    let acc: u16 = 0
+    for i in 0..g.len() {
+        let .Some(d) = hex_digit_val(g.byte(i)) else {
+            fail Ipv6ParseError.InvalidHexGroup
+        }
+        acc = (acc << 4) | d
+    }
+    acc
+}
+
+priv fn parse_side_groups(part: str) -> Vec<u16> fails { Ipv6ParseError } {
+    let t = part.trim()
+    if t.is_empty() {
+        return []
+    }
+    let out: Vec<u16> = []
+    for piece in t.split(":") {
+        out.push(parse_hextet(piece)?)
+    }
+    out
+}
+
+priv fn push_hex_char(mut out: std.bytes.Bytes, nibble: u16) {
+    let v = (nibble & 0xFu16).to_u8()
+    if v < 10u8 {
+        out.push_byte('0' + v)
+    } else {
+        out.push_byte('a' + (v - 10u8))
+    }
+}
+
+priv fn format_hextet_padded(h: u16) -> str {
+    let b = std.bytes.Bytes.with_capacity(4)
+    push_hex_char(mut b, h >> 12)
+    push_hex_char(mut b, h >> 8)
+    push_hex_char(mut b, h >> 4)
+    push_hex_char(mut b, h)
+    b.to_str() ?? "0000"
+}
+
+priv fn format_hextet_short(h: u16) -> str {
+    if h == 0u16 {
+        return "0"
+    }
+    let b = std.bytes.Bytes.with_capacity(4)
+    let started = false
+    let shifts: [u16; 4] = [12u16, 8u16, 4u16, 0u16]
+    for s in shifts {
+        let nib = (h >> s) & 0xFu16
+        if nib != 0u16 || started {
+            push_hex_char(mut b, nib)
+            started = true
+        }
+    }
+    b.to_str() ?? "0"
+}
+
+/// Formats 8 IPv6 hextets as full 39-character uncompressed lowercase hexadecimal.
+pub fn format_ipv6_expanded(h: [u16; 8]) -> str {
+    let out = ""
+    for i in 0..8u64 {
+        if i > 0 {
+            out.push(":")
+        }
+        out.push(format_hextet_padded(h[i]))
+    }
+    out
+}
+
+/// Formats 8 IPv6 hextets following strict RFC 5952 canonical compression rules:
+/// 1. Leading zeros omitted inside each hextet.
+/// 2. Longest run of >= 2 consecutive `0` hextets replaced by `::` (first run wins ties; single `0` stays `0`).
+pub fn format_ipv6_rfc5952(h: [u16; 8]) -> str {
+    let best_start: u64 = 0
+    let best_len: u64 = 0
+    let i: u64 = 0
+    while i < 8 {
+        if h[i] == 0u16 {
+            let j = i
+            while j < 8 && h[j] == 0u16 {
+                j += 1
+            }
+            let run_len = j - i
+            if run_len >= 2 && run_len > best_len {
+                best_start = i
+                best_len = run_len
+            }
+            i = j
+        } else {
+            i += 1
+        }
+    }
+
+    if best_len < 2 {
+        let plain = ""
+        for k in 0..8u64 {
+            if k > 0 {
+                plain.push(":")
+            }
+            plain.push(format_hextet_short(h[k]))
+        }
+        return plain
+    }
+
+    let out = ""
+    let k: u64 = 0
+    while k < 8 {
+        if k == best_start {
+            out.push("::")
+            k += best_len
+            continue
+        }
+        if !out.is_empty() && !out.ends_with(":") {
+            out.push(":")
+        }
+        out.push(format_hextet_short(h[k]))
+        k += 1
+    }
+    out
+}
+
+priv fn mask_ipv6_hextets(h: [u16; 8], prefix_len: u64) -> [u16; 8] {
+    let net: [u16; 8] = [0u16; 8]
+    for i in 0..8u64 {
+        let bit_start = i * 16
+        if prefix_len >= bit_start + 16 {
+            net[i] = h[i]
+        } else if prefix_len > bit_start {
+            let keep = prefix_len - bit_start
+            let mask: u16 = ((0xFFFFu32 << (16 - keep).to_u32()) & 0xFFFFu32).to_u16()
+            net[i] = h[i] & mask
+        } else {
+            net[i] = 0u16
+        }
+    }
+    net
+}
+
+priv fn classify_ipv6_scope(h: [u16; 8]) -> (str, str) {
+    let all_zero_prefix = h[0] == 0u16 && h[1] == 0u16 && h[2] == 0u16 && h[3] == 0u16 && h[4] == 0u16 && h[5] == 0u16 && h[6] == 0u16
+    if all_zero_prefix && h[7] == 0u16 {
+        return (
+            "Unspecified / Default Route (::)",
+            "Used as `::/0` default route (IPv6 equivalent of `0.0.0.0/0`) or `::/128` source during DAD before an address is tentative-free.",
+        )
+    }
+    if all_zero_prefix && h[7] == 1u16 {
+        return (
+            "Loopback (::1/128)",
+            "Localhost loopback interface (IPv6 equivalent of `127.0.0.1`); never leaves the host stack.",
+        )
+    }
+    if (h[0] & 0xFF00u16) == 0xFF00u16 {
+        let note = if h[0] == 0xFF02u16 && h[7] == 0x0001u16 && h[6] == 0u16 {
+            "Link-local All-Nodes Multicast (`ff02::1`): reaches every IPv6 host on the local VLAN (replaces IPv4 broadcast!)."
+        } else if h[0] == 0xFF02u16 && h[7] == 0x0002u16 && h[6] == 0u16 {
+            "Link-local All-Routers Multicast (`ff02::2`): hosts send ICMPv6 Router Solicitations (Type 133) here."
+        } else if h[0] == 0xFF02u16 && h[7] == 0x0005u16 && h[6] == 0u16 {
+            "OSPFv3 All-SPF-Routers Multicast (`ff02::5`, equivalent to IPv4 `224.0.0.5`); `ff02::6` targets OSPFv3 DR/BDR."
+        } else {
+            "IPv6 Multicast (`ff00::/8`): IPv6 has zero broadcast addresses; ARP and directed broadcasts are replaced by targeted multicast."
+        }
+        return ("Multicast (ff00::/8)", note)
+    }
+    if (h[0] & 0xFFC0u16) == 0xFE80u16 {
+        return (
+            "Link-Local Unicast (fe80::/10)",
+            "Mandatory on every IPv6 interface and never routed off-link. Used as OSPFv3 next-hop and ICMPv6 Router Advertisement default gateway (even with Stateful DHCPv6!).",
+        )
+    }
+    if (h[0] & 0xFE00u16) == 0xFC00u16 {
+        return (
+            "Unique Local Unicast (fc00::/7, fd00::/8)",
+            "Private enterprise routable IPv6 space (conceptual successor to RFC 1918) using a pseudo-random 40-bit Global ID to avoid merger collisions.",
+        )
+    }
+    if h[0] == 0x2001u16 && h[1] == 0x0DB8u16 {
+        return (
+            "Global Unicast - Documentation (2001:db8::/32, RFC 3849)",
+            "Reserved Global Unicast block for architecture diagrams, CCNA labs, and documentation examples (never advertised in global BGP).",
+        )
+    }
+    if (h[0] & 0xE000u16) == 0x2000u16 {
+        return (
+            "Global Unicast (2000::/3)",
+            "Globally routable public IPv6 space. Standard end-user VLANs always allocate a `/64` prefix so SLAAC and EUI-64 / RFC 7217 64-bit Interface IDs work cleanly.",
+        )
+    }
+    (
+        "Reserved / Special IETF Block",
+        "Outside `2000::/3` GUA, `fc00::/7` ULA, `fe80::/10` Link-Local, and `ff00::/8` Multicast.",
+    )
+}
+
+priv fn describe_slash64_capacity(prefix_len: u64) -> str {
+    if prefix_len == 64 {
+        "1 standard /64 LAN subnet (64 network bits + 64 interface ID bits for SLAAC)"
+    } else if prefix_len < 64 {
+        let sla_bits = 64 - prefix_len
+        if sla_bits <= 32 {
+            let count: u64 = 1u64 << sla_bits
+            "$count /64 VLAN subnets ($sla_bits subnetting SLA bits between /$prefix_len and /64)"
+        } else {
+            "2^$sla_bits /64 subnets ($sla_bits subnetting bits)"
+        }
+    } else if prefix_len == 127 {
+        "Point-to-point router transit link (/127, RFC 6164 prevents NDP ping-pong exhaustion)"
+    } else if prefix_len == 128 {
+        "Single /128 host or router loopback address"
+    } else {
+        "Sub-/64 prefix (/${prefix_len} leaves ${128 - prefix_len} host bits; note SLAAC requires /64)"
+    }
+}
+
+/// Parses and analyzes an IPv6 address or `address/prefix` (defaults to `/64` when `/prefix` is omitted).
+pub fn inspect_ipv6(raw_input: str) -> Ipv6InspectInfo fails { Ipv6ParseError } {
+    let trimmed = raw_input.trim()
+    if trimmed.is_empty() {
+        fail Ipv6ParseError.EmptyInput
+    }
+
+    let addr_part = trimmed.clone()
+    let prefix_len: u64 = 64
+    if (try { trimmed.find("/")? }) is .Ok(slash_ix) {
+        if !trimmed.is_char_boundary(slash_ix) || !trimmed.is_char_boundary(slash_ix + 1) {
+            fail Ipv6ParseError.InvalidPrefix
+        }
+        addr_part = "${trimmed[..slash_ix]}".trim()
+        let p_str = "${trimmed[(slash_ix + 1)..]}".trim()
+        let parsed_opt: Option<u64> = try { std.num.parse_u64(p_str)? }
+        let .Some(parsed_p) = parsed_opt else {
+            fail Ipv6ParseError.InvalidPrefix
+        }
+        if parsed_p > 128 {
+            fail Ipv6ParseError.InvalidPrefix
+        }
+        prefix_len = parsed_p
+    }
+    if addr_part.is_empty() {
+        fail Ipv6ParseError.EmptyInput
+    }
+
+    let hextets: [u16; 8] = [0u16; 8]
+    if (try { addr_part.find("::")? }) is .Ok(dc_ix) {
+        if (try { addr_part.find_from("::", dc_ix + 2)? }).is_ok() {
+            fail Ipv6ParseError.TooManyDoubleColons
+        }
+        let left_str = if addr_part.is_char_boundary(dc_ix) { "${addr_part[..dc_ix]}" } else { "" }
+        let right_str = if addr_part.is_char_boundary(dc_ix + 2) { "${addr_part[(dc_ix + 2)..]}" } else { "" }
+        if left_str.ends_with(":") || right_str.starts_with(":") {
+            fail Ipv6ParseError.TooManyDoubleColons
+        }
+        let left = parse_side_groups(left_str)?
+        let right = parse_side_groups(right_str)?
+        if left.len() + right.len() > 7 {
+            fail Ipv6ParseError.TooManyHextets
+        }
+        for li in 0..left.len() {
+            hextets[li] = left[li]
+        }
+        let right_offset = 8 - right.len()
+        for ri in 0..right.len() {
+            hextets[right_offset + ri] = right[ri]
+        }
+    } else {
+        let groups = parse_side_groups(addr_part)?
+        if groups.len() < 8 {
+            fail Ipv6ParseError.TooFewHextets
+        }
+        if groups.len() > 8 {
+            fail Ipv6ParseError.TooManyHextets
+        }
+        for gi in 0..8u64 {
+            hextets[gi] = groups[gi]
+        }
+    }
+
+    let net_hextets = mask_ipv6_hextets(hextets, prefix_len)
+    let compressed = format_ipv6_rfc5952(hextets)
+    let expanded = format_ipv6_expanded(hextets)
+    let net_compressed = "${format_ipv6_rfc5952(net_hextets)}/$prefix_len"
+
+    // Solicited-Node Multicast: `ff02::1:ffXX:XXXX` (low 24 bits of unicast IPv6)
+    let sol_h6: u16 = 0xFF00u16 | (hextets[6] & 0x00FFu16)
+    let sol_hextets: [u16; 8] = [0xFF02u16, 0u16, 0u16, 0u16, 0u16, 1u16, sol_h6, hextets[7]]
+    let solicited = format_ipv6_rfc5952(sol_hextets)
+
+    let scope_info = classify_ipv6_scope(hextets)
+    let cap_info = describe_slash64_capacity(prefix_len)
+
+    Ipv6InspectInfo {
+        input: trimmed,
+        prefix_len,
+        hextets,
+        network_hextets: net_hextets,
+        compressed,
+        expanded,
+        network_compressed: net_compressed,
+        solicited_node_multicast: solicited,
+        scope_label: scope_info.0,
+        slash64_capacity: cap_info,
+        study_note: scope_info.1,
+    }
+}
+
+/// Formats a human-friendly dropdown row for any IPv4 `/0..=32` CIDR prefix showing its dotted subnet mask and usable host count.
+pub fn format_ipv4_mask_option(cidr: u64) -> str {
+    let clamped = if cidr > 32 { 32u64 } else { cidr }
+    let mask_raw = cidr_to_mask_raw(clamped)
+    let mask_str = format_ipv4(mask_raw)
+    let usage_tag = if clamped == 32 {
+        "1 host - Loopback / Host route"
+    } else if clamped == 31 {
+        "2 usable - RFC 3021 Router P2P"
+    } else if clamped == 30 {
+        "2 usable - Legacy WAN P2P"
+    } else if clamped == 29 {
+        "6 usable - HA Firewall / VIP"
+    } else if clamped == 28 {
+        "14 usable - DMZ / Small Service"
+    } else if clamped == 27 {
+        "30 usable - Management VLAN"
+    } else if clamped == 26 {
+        "62 usable - Branch / Voice VLAN"
+    } else if clamped == 25 {
+        "126 usable - Half-split /24"
+    } else if clamped == 24 {
+        "254 usable - Standard LAN /24"
+    } else if clamped == 23 {
+        "510 usable - 2x /24 Supernet"
+    } else if clamped == 22 {
+        "1,022 usable - 4x /24 Campus"
+    } else if clamped == 16 {
+        "65,534 usable - Class B /16"
+    } else if clamped == 12 {
+        "1,048,574 usable - 172.16.0.0/12"
+    } else if clamped == 8 {
+        "16,777,214 usable - Class A /8"
+    } else if clamped == 0 {
+        "4,294,967,294 - Default Route /0"
+    } else {
+        let usable = (1u64 << (32 - clamped)) - 2u64
+        "$usable usable hosts"
+    }
+    "/$clamped  -  $mask_str  ($usage_tag)"
+}

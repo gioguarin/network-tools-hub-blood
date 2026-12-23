@@ -198,3 +198,22 @@ test "built-in CCNA and Security+ study vault has 20 guides and zero broken inte
         assert checked_links >= 30
     }
 }
+
+test "IPv6 RFC 5952 compressor, Solicited-Node Multicast, /48 SLA capacity, and IPv4 mask catalog" {
+    let gua = inspect_ipv6("2001:0db8:85a3:0000:0000:8a2e:0370:7334/64")?
+    assert gua.compressed == "2001:db8:85a3::8a2e:370:7334"
+    assert gua.expanded == "2001:0db8:85a3:0000:0000:8a2e:0370:7334"
+    assert gua.network_compressed == "2001:db8:85a3::/64"
+    assert gua.solicited_node_multicast == "ff02::1:ff70:7334"
+
+    let site48 = inspect_ipv6("2001:db8:cafe::/48")?
+    assert site48.slash64_capacity.contains("65536 /64 VLAN subnets")
+
+    let lla = inspect_ipv6("fe80::0250:56ff:fe9a:1234/64")?
+    assert lla.scope_label.contains("Link-Local")
+
+    let opt26 = format_ipv4_mask_option(26)
+    assert opt26.contains("/26") && opt26.contains("255.255.255.192") && opt26.contains("62 usable")
+    let opt31 = format_ipv4_mask_option(31)
+    assert opt31.contains("RFC 3021")
+}

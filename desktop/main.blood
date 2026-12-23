@@ -30,7 +30,7 @@ pub enum DesktopMsg {
     NavBack
     NavForward
     ToggleSidebar
-    ToggleSidebarVaultMode
+    SetSidebarVaultMode { pub show_notes: bool }
     ToggleTerminal
     ToggleTheme
     DismissBanner
@@ -39,14 +39,19 @@ pub enum DesktopMsg {
     DragSidebar { pub ev: ui.DragEvent }
     DragTerminal { pub ev: ui.DragEvent }
 
-    // Subnet & VLSM Lab
+    // Subnet, Mask Dropdown, VLSM & IPv6 Lab
     SetIpInput { pub value: str }
     SetMaskInput { pub value: str }
+    ToggleMaskDropdown
+    PickMaskDropdown { pub cidr: u64 }
     SetCheckCidrInput { pub value: str }
     SetVlsmSpecInput { pub value: str }
     ApplySubnetPreset { pub ip: str, pub mask: str, pub check_cidr: str }
     RecalculateSubnet
     SaveSubnetToVault
+    SetIpv6Input { pub value: str }
+    ApplyIpv6Preset { pub input: str }
+    SaveIpv6ToVault
 
     // Practice Drills (12 CCNA + Security+ Scenarios)
     SelectDrill { pub index: u64 }
@@ -68,6 +73,7 @@ pub enum DesktopMsg {
     ToggleFolderGroup { pub group: str }
     OpenDocScoped { pub scoped_path: str }
     OpenTagGrid { pub tag: str }
+    ToggleTagCloudExpand
     SetDocViewMode { pub mode: DocViewMode }
     SetEditorTitle { pub value: str }
     StartNewVaultNote
@@ -133,9 +139,10 @@ pub struct DesktopApp {
     pub export_folder_path: str
     pub export_zip_path: str
 
-    // Subnet & VLSM state
+    // Subnet, Mask Dropdown, VLSM & IPv6 state
     pub ip_input: str
     pub mask_input: str
+    pub mask_dropdown_open: bool
     pub check_cidr_input: str
     pub vlsm_spec_input: str
     pub subnet_summary: str
@@ -144,6 +151,9 @@ pub struct DesktopApp {
     pub membership_ok: bool
     pub vlsm_output: str
     pub last_subnet: Option<net_hub.SubnetInfo>
+    pub ipv6_input: str
+    pub ipv6_summary_box: str
+    pub last_ipv6: Option<net_hub.Ipv6InspectInfo>
 
     // Practice drills state (12 CCNA + Security+ drills)
     pub active_drill_idx: u64
@@ -167,6 +177,8 @@ pub struct DesktopApp {
     pub doc_cards: Vec<DocCardMeta>
     pub tag_catalog: Vec<TagCount>
     pub active_tag_filter: str
+    pub tag_cloud_expanded: bool
+    pub next_note_seq: u64
     pub selected_doc_scoped: str
     pub selected_doc_title: str
     pub selected_doc_is_vault: bool
@@ -320,6 +332,27 @@ pub fn refresh_subnet_calculations(mut app: DesktopApp) {
     }
 }
 
+pub fn refresh_ipv6_calculations(mut app: DesktopApp) {
+    match try { net_hub.inspect_ipv6(app.ipv6_input)? } {
+        .Ok(v6) => {
+            let box_txt = ""
+            box_txt.push("RFC 5952 Compressed  : ${v6.compressed}/${v6.prefix_len}\n")
+            box_txt.push("Full 128-bit Expanded: ${v6.expanded}\n")
+            box_txt.push("Network Prefix       : ${v6.network_compressed}\n")
+            box_txt.push("Address Scope / Type : ${v6.scope_label}\n")
+            box_txt.push("Solicited-Node Mcast : ${v6.solicited_node_multicast}  (NDP Neighbor Solicitation / DAD)\n")
+            box_txt.push("/64 Subnet Capacity  : ${v6.slash64_capacity}\n")
+            box_txt.push("CCNA Exam Note       : ${v6.study_note}")
+            app.ipv6_summary_box = box_txt
+            app.last_ipv6 = .Some(v6)
+        }
+        .Err(err) => {
+            app.ipv6_summary_box = "IPv6 input error: ${std.text.show(err)}\nEnter a valid IPv6 address or prefix (e.g. 2001:db8:85a3::8a2e:370:7334/64 or fe80::1/64)."
+            app.last_ipv6 = .None
+        }
+    }
+}
+
 priv fn active_diag_kind(tab: u64) -> net_hub.DiagKind {
     if tab == 0 {
         .DnsLookup { record_type: .A }
@@ -403,6 +436,7 @@ pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zi
         export_zip_path: export_zip.clone(),
         ip_input: "192.168.10.130",
         mask_input: "/26",
+        mask_dropdown_open: false,
         check_cidr_input: "192.168.10.128/26",
         vlsm_spec_input: "Engineering:28,Voice:12,Management:6,CoreP2P:2",
         subnet_summary: "",
@@ -411,6 +445,9 @@ pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zi
         membership_ok: true,
         vlsm_output: "",
         last_subnet: .None,
+        ipv6_input: "2001:0db8:85a3:0000:0000:8a2e:0370:7334/64",
+        ipv6_summary_box: "",
+        last_ipv6: .None,
         active_drill_idx: 0,
         drill_solved: [false; 12],
         drill_show_hint: false,
@@ -428,6 +465,8 @@ pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zi
         doc_cards: init_cards,
         tag_catalog: init_tags,
         active_tag_filter: "",
+        tag_cloud_expanded: false,
+        next_note_seq: 1,
         selected_doc_scoped: "docs/START_HERE.md",
         selected_doc_title: "Start Here - Network Tools Hub & Portable Study Workflow",
         selected_doc_is_vault: false,
@@ -443,6 +482,7 @@ pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zi
         next_term_id: 2,
     }
     refresh_subnet_calculations(mut app)
+    refresh_ipv6_calculations(mut app)
     refresh_diag_preview(mut app)
     app
 }
@@ -490,12 +530,16 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
             push_nav_entry(mut app, NavEntry.Tag { tag })
             true
         }
+        .ToggleTagCloudExpand => {
+            app.tag_cloud_expanded = !app.tag_cloud_expanded
+            true
+        }
         .ToggleSidebar => {
             app.hub = net_hub.step_hub(move app.hub.clone(), .ToggleSidebar)
             true
         }
-        .ToggleSidebarVaultMode => {
-            app.sidebar_pin_vault = !app.sidebar_pin_vault
+        .SetSidebarVaultMode { show_notes } => {
+            app.sidebar_pin_vault = show_notes
             true
         }
         .ToggleTerminal => {
@@ -563,6 +607,16 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
             refresh_subnet_calculations(mut app)
             true
         }
+        .ToggleMaskDropdown => {
+            app.mask_dropdown_open = !app.mask_dropdown_open
+            true
+        }
+        .PickMaskDropdown { cidr } => {
+            app.mask_input = "/$cidr"
+            app.mask_dropdown_open = false
+            refresh_subnet_calculations(mut app)
+            true
+        }
         .SetCheckCidrInput { value } => {
             app.check_cidr_input = value
             refresh_subnet_calculations(mut app)
@@ -582,6 +636,17 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
         }
         .RecalculateSubnet => {
             refresh_subnet_calculations(mut app)
+            refresh_ipv6_calculations(mut app)
+            true
+        }
+        .SetIpv6Input { value } => {
+            app.ipv6_input = value
+            refresh_ipv6_calculations(mut app)
+            true
+        }
+        .ApplyIpv6Preset { input } => {
+            app.ipv6_input = input
+            refresh_ipv6_calculations(mut app)
             true
         }
         .SelectDrill { index } => {
@@ -618,6 +683,8 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
                 app.diag_target = "route-server.he.net"
             }
             refresh_diag_preview(mut app)
+            // Immediately clear previous diagnostic run output when switching categories!
+            app.diag_output = "${app.diag_command_line}\n\n${app.diag_note}\n\nClick 'Run Bounded Diagnostic' to execute this check live."
             true
         }
         .SetDiagTarget { value } => {
@@ -665,7 +732,9 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
         }
         .StartNewVaultNote => {
             app.section = .Knowledge
-            let title = "CCNA & Security+ Lab Note"
+            let seq = app.next_note_seq
+            app.next_note_seq += 1
+            let title = "CCNA & Security+ Study Note $seq"
             let slug = net_hub.slugify_note_name(title)
             let scoped = "vault/notes/$slug.md"
             let template = net_hub.render_portable_note(
@@ -674,7 +743,7 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
                     category: "study-notes",
                     tags: ["ccna", "security-plus", "lab"],
                 },
-                "## Objective\n\n- Document topology, subnet boundaries, and verification output.\n\n## Verification Commands\n\n```text\nshow ip route\ndig +noall +answer route-server.he.net A\n```\n\nRelated: [Curriculum Index](../../curriculum/INDEX.md)",
+                "## Objective\n\n- Type your subnet math, protocol notes, or troubleshooting observations right here.\n\n## Verification Commands\n\n```text\nshow ip route\ndig +noall +answer route-server.he.net A\n```\n",
             )
             app.selected_doc_scoped = scoped.clone()
             app.selected_doc_title = title.clone()
@@ -896,6 +965,20 @@ priv fn handle_desktop_msg(
     move cmds: ui.Cmds<DesktopMsg>,
 ) -> ui.Cmds<DesktopMsg> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if step_desktop_pure(mut app, msg.clone()) {
+        if msg is .StartNewVaultNote | .ForkDocToVault {
+            let md_text = app.editor_doc.to_str()
+            if (try { net_hub.save_knowledge_doc(app.roots, app.selected_doc_scoped, md_text)? }) is .Ok(_) {
+                app.editor_dirty = false
+                reload_docs_from_disk(mut app)
+                app.status_ok = true
+                app.status_banner = "Created ${app.selected_doc_scoped} in My Study Notes - start typing in the left pane!"
+            }
+            cmds.focus(editor_hit_key(app.doc_view_mode))
+        } else if msg is .SetDocViewMode { mode } {
+            if !(mode is .Preview) {
+                cmds.focus(editor_hit_key(mode))
+            }
+        }
         return cmds
     }
     match msg {
@@ -968,6 +1051,34 @@ priv fn handle_desktop_msg(
             } else {
                 app.status_ok = false
                 app.status_banner = "Fix IPv4 / mask input before saving a subnet lab note."
+            }
+        }
+        .SaveIpv6ToVault => {
+            if app.last_ipv6 is .Some(v6) {
+                let slug = net_hub.slugify_note_name("ipv6-${v6.compressed}-${v6.prefix_len}")
+                let scoped = "vault/labs/$slug.md"
+                let md = net_hub.render_portable_note(
+                    net_hub.NoteMeta {
+                        title: "IPv6 Lab - ${v6.compressed}/${v6.prefix_len}",
+                        category: "ipv6-lab",
+                        tags: ["ccna", "ipv6", "subnetting", "lab"],
+                    },
+                    "```text\n${app.ipv6_summary_box}\n```",
+                )
+                match try { net_hub.save_knowledge_doc(app.roots, scoped, md)? } {
+                    .Ok(doc) => {
+                        reload_docs_from_disk(mut app)
+                        app.status_ok = true
+                        app.status_banner = "Saved portable IPv6 lab note: ${doc.scoped_path}"
+                    }
+                    .Err(err) => {
+                        app.status_ok = false
+                        app.status_banner = "Could not save IPv6 lab note: ${std.text.show(err)}"
+                    }
+                }
+            } else {
+                app.status_ok = false
+                app.status_banner = "Enter a valid IPv6 address/prefix before saving."
             }
         }
         .SaveDrillToVault => {
@@ -1173,13 +1284,13 @@ priv fn draw_tool_context_sidebar(
     }
 
     let side_st = v.style(ui.Style { bg: .Some(p.sidebar_bg) })
-    let top_hdr_st = v.style(ui.Style {
-        pad: ui.Insets.xy(12.0, 8.0),
+    let sw_wrap_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 7.0),
         bg: .Some(p.header_bg),
         border_w: 1.0,
         border: .Some(p.border),
     })
-    let hdr_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_BOLD) })
+    let hdr_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(10.8, ui.FACE_BOLD) })
     let item_txt = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.2, ui.FACE_REGULAR) })
     let sub_txt = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_MONO) })
     let card_item = v.style(ui.Style {
@@ -1190,25 +1301,21 @@ priv fn draw_tool_context_sidebar(
         border_w: 1.0,
         border: .Some(p.border),
     })
-    let sm_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 4.0 }
     let list_pad = v.style(ui.Style { pad: ui.Insets.all(10.0) })
 
     v.col("side_panel", ui.Box { w: .Fixed(s.sidebar_w), h: .Fill, style: side_st }) { mut v =>
-        v.row("tool_side_hdr", ui.Box { w: .Fill, align: .Center, gap: 6.0, style: top_hdr_st }) { mut v =>
-            let title = match s.section {
-                .SubnetLab => "SUBNET PRESETS",
-                .PracticeDrills => "DRILL SCENARIOS (12)",
-                .Diagnostics => "DIAGNOSTIC PRESETS",
-                _ => "EXPLORER",
-            }
-            v.text("h", title, hdr_st)
-            v.space()
-            ui.kit.button(mut v, "pin_vlt", "Show Notes", sm_btn, kth, .ToggleSidebarVaultMode)
+        // Persistent 2-way switcher `[ Tool Presets | Study Notes ]` so user never loses access to either!
+        v.row("side_mode_bar", ui.Box { w: .Fill, h: .Hug, align: .Center, style: sw_wrap_st }) { mut v =>
+            let tabs: [str; 2] = ["Tool Presets", "Study Notes"]
+            ui.kit.segments(mut v, "side_seg", tabs, 0u64, s.sidebar_w - 22.0, kth, { ix =>
+                DesktopMsg.SetSidebarVaultMode { show_notes: ix == 1u64 }
+            })
         }
 
         match s.section {
             .SubnetLab => {
                 v.scroll("preset_scroll", ui.Box { w: .Fill, h: .Fill, gap: 7.0, style: list_pad }) { mut v =>
+                    v.text("v4_hdr", "IPV4 SUBNET PRESETS", hdr_st)
                     let presets: [(str, str, str, str); 6] = [
                         ("Standard /24 User VLAN", "192.168.1.45", "/24", "192.168.1.0/24"),
                         ("Campus Voice /26 Block", "192.168.10.130", "/26", "192.168.10.128/26"),
@@ -1223,10 +1330,32 @@ priv fn draw_tool_context_sidebar(
                         let p_ip = pr.1.clone()
                         let p_mask = pr.2.clone()
                         let p_chk = pr.3.clone()
-                        v.col("pre_$i", ui.Box { gap: 3.0, style: card_item }) { mut v =>
+                        v.col("pre_$i", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: card_item }) { mut v =>
                             v.on_click(.ApplySubnetPreset { ip: p_ip.clone(), mask: p_mask.clone(), check_cidr: p_chk })
                             v.text("t", p_lbl, item_txt)
                             v.text("s", "$p_ip $p_mask", sub_txt)
+                        }
+                    }
+
+                    v.row("v6_sp", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets { top: 8.0, bottom: 2.0, left: 0.0, right: 0.0 } }) }) { mut v =>
+                        v.text("v6_hdr", "IPV6 CCNA STUDY PRESETS", hdr_st)
+                    }
+                    let v6_presets: [(str, str); 6] = [
+                        ("Global Unicast /64 LAN", "2001:0db8:85a3:0000:0000:8a2e:0370:7334/64"),
+                        ("Enterprise Site /48 (65k VLANs)", "2001:db8:cafe::/48"),
+                        ("Link-Local fe80:: (EUI-64)", "fe80::0250:56ff:fe9a:1234/64"),
+                        ("Unique Local fd00::/8 (Private)", "fd12:3456:789a:0010::1/64"),
+                        ("OSPFv3 All-SPF Multicast", "ff02::5/128"),
+                        ("Loopback ::1/128", "::1/128"),
+                    ]
+                    for vi in 0..6u64 {
+                        let vp = v6_presets[vi]
+                        let v_lbl = vp.0.clone()
+                        let v_in = vp.1.clone()
+                        v.col("v6pre_$vi", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: card_item }) { mut v =>
+                            v.on_click(.ApplyIpv6Preset { input: v_in.clone() })
+                            v.text("t", v_lbl, item_txt)
+                            v.text("s", v_in, sub_txt)
                         }
                     }
                 }
@@ -1402,42 +1531,100 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: Workben
     let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 6.0 }
     let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 6.0 }
 
-    v.row("sub_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-        v.text("t", "Subnet Calculator, Bit-Boundary Explainer & VLSM Planner", h1)
+    let active_cidr: Option<u64> = match s.last_subnet {
+        .Some(sub) => .Some(sub.cidr),
+        .None => .None,
+    }
+    let drop_btn_lbl = match active_cidr {
+        .Some(c) => "Subnet Mask Table: ${net_hub.format_ipv4_mask_option(c)}",
+        .None => "Select IPv4 Prefix & Dotted Subnet Mask (/0../32)",
+    }
+
+    v.row("sub_hdr", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }) { mut v =>
+        v.text("t", "IPv4 Subnet, VLSM & IPv6 Compression Lab", h1)
         v.space()
-        ui.kit.button(mut v, "save_sub_vault", "Save Calculation to My Vault", primary_btn, kth, .SaveSubnetToVault)
+        ui.kit.button(mut v, "save_sub_vault", "Save IPv4 Lab to Vault", primary_btn, kth, .SaveSubnetToVault)
     }
 
     ui.kit.card_titled(
         mut v,
         "sub_inputs",
-        "IPv4, Prefix / Dotted Mask & CIDR Membership Check",
-        "Supports /0../32, RFC 3021 /31 point-to-point links, and contiguous dotted masks.",
+        "IPv4, Prefix / Dotted Mask Dropdown & CIDR Membership Check",
+        "Type a CIDR/mask directly or open the /0../32 Subnet Mask dropdown below to inspect all dotted masks.",
         .Elevated,
         kth,
     ) { mut v =>
-        v.col("in_col", ui.Box { gap: 10.0 }) { mut v =>
-            v.row("r1", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                v.col("c1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.col("in_col", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            v.row("r1", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                v.col("c1", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
                     v.text("l1", "IPv4 Address", lbl)
                     v.field("f_ip", "e.g. 192.168.10.130", s.ip_input, ui.FieldSpec { h: .Fixed(32.0) }, { move val => DesktopMsg.SetIpInput { value: move val } })
                 }
-                v.col("c2", ui.Box { w: .Fixed(190.0), gap: 4.0 }) { mut v =>
-                    v.text("l2", "CIDR or Subnet Mask", lbl)
+                v.col("c2", ui.Box { w: .Fixed(190.0), h: .Hug, gap: 4.0 }) { mut v =>
+                    v.text("l2", "CIDR or Dotted Mask", lbl)
                     v.field("f_mask", "/26 or 255.255.255.192", s.mask_input, ui.FieldSpec { h: .Fixed(32.0) }, { move val => DesktopMsg.SetMaskInput { value: move val } })
                 }
-                v.col("c3", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.col("c3", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
                     v.text("l3", "Check Membership Against Target CIDR", lbl)
                     v.field("f_chk", "e.g. 192.168.10.128/26", s.check_cidr_input, ui.FieldSpec { h: .Fixed(32.0) }, { move val => DesktopMsg.SetCheckCidrInput { value: move val } })
                 }
             }
-            v.row("r2", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+
+            // Interactive `/0..32` Subnet Mask Dropdown Trigger + Scrollable Menu!
+            let trig_st = v.style(ui.Style {
+                pad: ui.Insets.xy(12.0, 7.0),
+                radius: 6.0,
+                bg: .Some(p.card_bg),
+                hover_bg: .Some(p.hover_bg),
+                border_w: 1.0,
+                border: .Some(if s.mask_dropdown_open { p.accent } else { p.border }),
+            })
+            v.row("mask_drop_trigger", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, style: trig_st }) { mut v =>
+                v.on_click(.ToggleMaskDropdown)
+                v.text("dl", drop_btn_lbl, mono)
+                v.space()
+                draw_icon_chevron(mut v, "ch", s.mask_dropdown_open, p.text_primary)
+            }
+
+            if s.mask_dropdown_open {
+                let menu_box_st = v.style(ui.Style {
+                    pad: ui.Insets.all(6.0),
+                    radius: 6.0,
+                    bg: .Some(p.code_bg),
+                    border_w: 1.0,
+                    border: .Some(p.accent),
+                })
+                v.scroll("mask_drop_menu", ui.Box { w: .Fill, h: .Fixed(210.0), gap: 2.0, style: menu_box_st }) { mut v =>
+                    // Order `/32` down to `/8` first (most common exam/LAN prefixes), followed by `/7`..`/0`
+                    let order_len: u64 = 33
+                    for oi in 0..order_len {
+                        let cidr: u64 = if oi <= 24 { 32 - oi } else { 32 - oi }
+                        let is_cur = active_cidr == .Some(cidr)
+                        let opt_st = v.style(ui.Style {
+                            pad: ui.Insets.xy(10.0, 5.0),
+                            radius: 4.0,
+                            bg: .Some(if is_cur { p.selection_bg } else { ui.Color.clear() }),
+                            hover_bg: .Some(if is_cur { p.selection_bg } else { p.hover_bg }),
+                        })
+                        let opt_txt = v.style(ui.Style {
+                            color: .Some(if is_cur { p.text_bright } else { p.text_primary }),
+                            font: ui.Font.sized(12.0, ui.FACE_MONO),
+                        })
+                        v.row("mopt_$cidr", ui.Box { w: .Fill, h: .Hug, align: .Center, style: opt_st }) { mut v =>
+                            v.on_click(.PickMaskDropdown { cidr })
+                            v.text("t", net_hub.format_ipv4_mask_option(cidr), opt_txt)
+                        }
+                    }
+                }
+            }
+
+            v.row("r2", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
                 let tone: ui.kit.BadgeTone = if s.membership_ok { .Ok } else { .Warn }
                 ui.kit.badge(mut v, "mem_b", s.membership_badge, tone, kth)
                 v.space()
                 ui.kit.button(mut v, "recalc", "Recalculate", sec_btn, kth, .RecalculateSubnet)
             }
-            v.col("sum_box", ui.Box { style: code_box }) { mut v =>
+            v.col("sum_box", ui.Box { w: .Fill, h: .Hug, style: code_box }) { mut v =>
                 v.text("sum_txt", s.subnet_summary, mono)
             }
         }
@@ -1451,7 +1638,7 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: Workben
         .Outlined,
         kth,
     ) { mut v =>
-        v.col("bin_box", ui.Box { style: code_box }) { mut v =>
+        v.col("bin_box", ui.Box { w: .Fill, h: .Hug, style: code_box }) { mut v =>
             for line in s.subnet_bits_box.lines() {
                 v.text("bl", line, mono)
             }
@@ -1466,7 +1653,7 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: Workben
         .Outlined,
         kth,
     ) { mut v =>
-        v.col("v_col", ui.Box { gap: 8.0 }) { mut v =>
+        v.col("v_col", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
             v.field(
                 "f_vlsm",
                 "Engineering:50,Voice:25,Management:10,CoreP2P:2",
@@ -1474,9 +1661,37 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: Workben
                 ui.FieldSpec { h: .Fixed(32.0) },
                 { move val => DesktopMsg.SetVlsmSpecInput { value: move val } },
             )
-            v.col("vlsm_box", ui.Box { style: code_box, gap: 3.0 }) { mut v =>
+            v.col("vlsm_box", ui.Box { w: .Fill, h: .Hug, style: code_box, gap: 3.0 }) { mut v =>
                 for line in s.vlsm_output.lines() {
                     v.text("vl", line, mono)
+                }
+            }
+        }
+    }
+
+    // Interactive IPv6 RFC 5952 Compression, Scope & Solicited-Node Multicast Inspector!
+    ui.kit.card_titled(
+        mut v,
+        "ipv6_lab_card",
+        "IPv6 Address, RFC 5952 Compression, Scope & Solicited-Node Multicast Lab",
+        "Click any IPv6 preset in the left sidebar or enter any IPv6 address/prefix to inspect compressed vs 128-bit expanded form, NDP Solicited-Node Multicast, and /64 SLA subnet counts.",
+        .Elevated,
+        kth,
+    ) { mut v =>
+        v.col("v6_col", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            v.row("v6_in_r", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                v.field(
+                    "f_ipv6",
+                    "e.g. 2001:0db8:85a3:0000:0000:8a2e:0370:7334/64 or fe80::1/64",
+                    s.ipv6_input,
+                    ui.FieldSpec { w: .Fill, h: .Fixed(32.0) },
+                    { move val => DesktopMsg.SetIpv6Input { value: move val } },
+                )
+                ui.kit.button(mut v, "btn_save_v6", "Save IPv6 Lab to Vault", sec_btn, kth, .SaveIpv6ToVault)
+            }
+            v.col("v6_box", ui.Box { w: .Fill, h: .Hug, style: code_box, gap: 3.0 }) { mut v =>
+                for line in s.ipv6_summary_box.lines() {
+                    v.text("v6l", line, mono)
                 }
             }
         }
@@ -1935,7 +2150,7 @@ pub fn draw_desktop(s: DesktopApp, mut v: ui.View<DesktopMsg>) {
 
         // 3. VS Code Bottom Status Bar (`24pt`)
         v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 16.0, style: statusbar_st }) { mut v =>
-            v.text("sb_ver", "Network Tools Hub v0.3.1 (Blood)", sb_txt)
+            v.text("sb_ver", "Network Tools Hub v0.3.2 (Blood)", sb_txt)
             v.text("sb_docs", "Vault: ${s.all_docs.len()} Markdown Notes", sb_txt)
             v.text("sb_drl", "CCNA/Sec+ Drills: ${solved_drill_count(s)} / ${net_hub.PRACTICE_DRILL_COUNT}", sb_txt)
             v.space()
