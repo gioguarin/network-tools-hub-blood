@@ -1975,7 +1975,7 @@ pub fn draw_desktop(s: DesktopApp, mut v: ui.View<DesktopMsg>) {
         // 1. macOS Traffic-Light-Safe Top TitleBar (`36pt`, left inset `86pt`, compact VS Code right controls)
         v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: 8.0, style: titlebar_st }) { mut v =>
             v.row("brand_group", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 7.0 }) { mut v =>
-                draw_icon_brand_mark(mut v, "logo", p.accent, p.text_bright)
+                draw_icon_brand_mark(mut v, "logo", p.accent, p.teal, p.text_bright)
                 v.text("brand", "Network Tools Hub", brand_st)
             }
 
@@ -2150,7 +2150,7 @@ pub fn draw_desktop(s: DesktopApp, mut v: ui.View<DesktopMsg>) {
 
         // 3. VS Code Bottom Status Bar (`24pt`)
         v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 16.0, style: statusbar_st }) { mut v =>
-            v.text("sb_ver", "Network Tools Hub v0.3.3 (Blood)", sb_txt)
+            v.text("sb_ver", "Network Tools Hub v0.3.4 (Blood)", sb_txt)
             v.text("sb_docs", "Vault: ${s.all_docs.len()} Markdown Notes", sb_txt)
             v.text("sb_drl", "CCNA/Sec+ Drills: ${solved_drill_count(s)} / ${net_hub.PRACTICE_DRILL_COUNT}", sb_txt)
             v.space()

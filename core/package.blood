@@ -1,6 +1,6 @@
 Package {
     name: "net_hub"
-    version: "0.3.3"
+    version: "0.3.4"
     entry: "net_hub.main"
     deps: [
         Dep { name: "md", source: .Blood }

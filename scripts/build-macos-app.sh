@@ -28,6 +28,15 @@ chmod +x "$MACOS_DIR/NetworkToolsHub-bin"
 
 cp -R "$REPO_ROOT/docs" "$RES_DIR/docs"
 
+ICON_SRC="$REPO_ROOT/assets/AppIcon.icns"
+if [ ! -f "$ICON_SRC" ] && [ -x /usr/bin/swift ]; then
+  echo "Generating macOS AppIcon.icns via scripts/generate-macos-icon.swift..."
+  /usr/bin/swift -module-cache-path /tmp/swift-module-cache "$REPO_ROOT/scripts/generate-macos-icon.swift"
+fi
+if [ -f "$ICON_SRC" ]; then
+  cp "$ICON_SRC" "$RES_DIR/AppIcon.icns"
+fi
+
 cat > "$MACOS_DIR/NetworkToolsHub" <<'EOF'
 #!/bin/sh
 SELF_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd -P)
@@ -50,6 +59,10 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
   <string>Network Tools Hub</string>
   <key>CFBundleExecutable</key>
   <string>NetworkToolsHub</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.gioguarin.network-tools-hub-blood</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -59,9 +72,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.3.3</string>
+  <string>0.3.4</string>
   <key>CFBundleVersion</key>
-  <string>6</string>
+  <string>7</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>
@@ -70,5 +83,6 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
+touch "$APP_DIR"
 echo "Built macOS desktop bundle: $APP_DIR"
 echo "Launch with: open \"$APP_DIR\""

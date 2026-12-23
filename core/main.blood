@@ -2,7 +2,7 @@ namespace net_hub
 
 priv fn usage_text() -> str {
     let out = ""
-    out.push("Network Tools Hub v0.2.0 (Blood native core & CLI - zero FFI, portable Obsidian/Notion bundles)\n")
+    out.push("Network Tools Hub v0.3.4 (Blood native core & CLI - zero FFI, portable Obsidian/Notion bundles)\n")
     out.push("Usage:\n")
     out.push("  net_hub demo                                        Run capability, VLSM, drill & bundle showcase\n")
     out.push("  net_hub subnet <ip> <mask_or_cidr>                  Calculate RFC-3021 IPv4 subnet + bit boundary\n")

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="18%" y1="10%" x2="82%" y2="90%">
+      <stop offset="0%" stop-color="#192B49"/>
+      <stop offset="52%" stop-color="#0E182C"/>
+      <stop offset="100%" stop-color="#070C17"/>
+    </linearGradient>
+    <radialGradient id="auraGrad" cx="50%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0.34"/>
+      <stop offset="48%" stop-color="#2DD4BF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#070C17" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hexFill" x1="30%" y1="18%" x2="70%" y2="82%">
+      <stop offset="0%" stop-color="#1E3658" stop-opacity="0.95"/>
+      <stop offset="52%" stop-color="#112038" stop-opacity="0.97"/>
+      <stop offset="100%" stop-color="#091222" stop-opacity="0.99"/>
+    </linearGradient>
+    <linearGradient id="hexStroke" x1="25%" y1="18%" x2="75%" y2="82%">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.9"/>
+      <stop offset="55%" stop-color="#0284C7" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#4EC9B0" stop-opacity="0.82"/>
+    </linearGradient>
+    <linearGradient id="diamondJewel" x1="20%" y1="15%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#99F6E4"/>
+      <stop offset="48%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.44"/>
+      <stop offset="45%" stop-color="#38BDF8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.36"/>
+    </linearGradient>
+    <filter id="tileShadow" x="-15%" y="-12%" width="130%" height="132%">
+      <feDropShadow dx="0" dy="20" stdDeviation="20" flood-color="#020611" flood-opacity="0.48"/>
+    </filter>
+    <filter id="hexShadow" x="-20%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#01040A" flood-opacity="0.7"/>
+    </filter>
+    <filter id="trunkGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- macOS 824x824 Squircle Tile -->
+  <rect x="100" y="100" width="824" height="824" rx="185.4" ry="185.4" fill="url(#bgGrad)" filter="url(#tileShadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185.4" ry="185.4" fill="url(#auraGrad)"/>
+  <rect x="102" y="102" width="820" height="820" rx="183.4" ry="183.4" fill="none" stroke="url(#rimGrad)" stroke-width="4"/>
+
+  <!-- Subtle Technical Meridian Ring -->
+  <circle cx="512" cy="512" r="358" fill="none" stroke="#7DD3FC" stroke-opacity="0.075" stroke-width="2"/>
+
+  <!-- Sculpted Hexagonal Vault Shield -->
+  <path d="M512 214 L764 360 Q790 375 790 405 L790 619 Q790 649 764 664 L512 810 L260 664 Q234 649 234 619 L234 405 Q234 375 260 360 Z"
+        fill="url(#hexFill)" stroke="url(#hexStroke)" stroke-width="5" stroke-linejoin="round" filter="url(#hexShadow)"/>
+  <path d="M512 236 L746 371 Q768 384 768 410 L768 614 Q768 640 746 653 L512 788 L278 653 Q256 640 256 614 L256 410 Q256 384 278 371 Z"
+        fill="none" stroke="#7DD3FC" stroke-opacity="0.11" stroke-width="1.8" stroke-linejoin="round"/>
+
+  <!-- Inner Orbital Guide & Hexagonal Perimeter Mesh (r = 172) -->
+  <circle cx="512" cy="512" r="172" fill="none" stroke="#38BDF8" stroke-opacity="0.16" stroke-width="3"/>
+  <polygon points="512,340 363,426 363,598 512,684 661,598 661,426"
+           fill="none" stroke="#0284C7" stroke-opacity="0.48" stroke-width="6" stroke-linejoin="round"/>
+
+  <!-- Secondary Telemetry Spokes -->
+  <g stroke="#4EC9B0" stroke-opacity="0.34" stroke-width="5.5" stroke-linecap="round">
+    <line x1="512" y1="512" x2="363" y2="426"/>
+    <line x1="512" y1="512" x2="512" y2="684"/>
+    <line x1="512" y1="512" x2="661" y2="426"/>
+  </g>
+
+  <!-- Primary Data-Plane Trunks -->
+  <g stroke="#38BDF8" stroke-width="12" stroke-linecap="round" filter="url(#trunkGlow)">
+    <line x1="512" y1="512" x2="512" y2="340"/>
+    <line x1="512" y1="512" x2="363" y2="598"/>
+    <line x1="512" y1="512" x2="661" y2="598"/>
+  </g>
+
+  <!-- 3 Secondary Edge Relay Nodes -->
+  <g>
+    <circle cx="363" cy="426" r="16" fill="#0D1B2E" stroke="#7DD3FC" stroke-width="4"/>
+    <circle cx="363" cy="426" r="7" fill="#4EC9B0"/>
+    <circle cx="512" cy="684" r="16" fill="#0D1B2E" stroke="#7DD3FC" stroke-width="4"/>
+    <circle cx="512" cy="684" r="7" fill="#4EC9B0"/>
+    <circle cx="661" cy="426" r="16" fill="#0D1B2E" stroke="#7DD3FC" stroke-width="4"/>
+    <circle cx="661" cy="426" r="7" fill="#4EC9B0"/>
+  </g>
+
+  <!-- 3 Primary Domain Nodes -->
+  <g>
+    <circle cx="512" cy="340" r="30" fill="#F8FAFC"/>
+    <circle cx="512" cy="340" r="17.5" fill="#0B1628"/>
+    <circle cx="512" cy="340" r="9.5" fill="#38BDF8"/>
+
+    <circle cx="363" cy="598" r="30" fill="#F8FAFC"/>
+    <circle cx="363" cy="598" r="17.5" fill="#0B1628"/>
+    <circle cx="363" cy="598" r="9.5" fill="#38BDF8"/>
+
+    <circle cx="661" cy="598" r="30" fill="#F8FAFC"/>
+    <circle cx="661" cy="598" r="17.5" fill="#0B1628"/>
+    <circle cx="661" cy="598" r="9.5" fill="#38BDF8"/>
+  </g>
+
+  <!-- Central Sculpted Diamond Core Switch / Vault Hub -->
+  <g transform="translate(512 512) rotate(45)">
+    <rect x="-44" y="-44" width="88" height="88" rx="16" fill="#F8FAFC"/>
+    <rect x="-30.5" y="-30.5" width="61" height="61" rx="11" fill="#0A1424"/>
+    <rect x="-18.5" y="-18.5" width="37" height="37" rx="6.5" fill="url(#diamondJewel)"/>
+  </g>
+</svg>
