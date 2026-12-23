@@ -1,6 +1,6 @@
 Package {
     name: "net_hub_desktop"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "net_hub_desktop.main"
     deps: [
         Dep { name: "net_hub", source: .Path { path: "../core" } }

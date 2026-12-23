@@ -9,7 +9,7 @@ priv fn usage_text() -> str {
     out.push("  net_hub split <ip> <mask_or_cidr> <child_cidr>      Split parent CIDR into equal child subnets\n")
     out.push("  net_hub vlsm <parent_cidr> <name:hosts,...>         Compute non-overlapping VLSM Markdown plan\n")
     out.push("  net_hub check <ip> <target_cidr>                    Check whether IPv4 address belongs to CIDR\n")
-    out.push("  net_hub drill [0..7] [answer]                       Show or grade a Network Admin practice drill\n")
+    out.push("  net_hub drill [0..11] [answer]                      Show or grade a CCNA / Security+ practice drill\n")
     out.push("  net_hub diag <ping|trace|dns|bgp> <target> [arg]    Run bounded, non-shell safe network diagnostic\n")
     out.push("  net_hub guard-url <url>                             Validate external URL against http(s) allowlist\n")
     out.push("  net_hub guard-bgp <host> <command>                  Validate route-server host & BGP query\n")

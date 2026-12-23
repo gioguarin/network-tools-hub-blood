@@ -1,6 +1,6 @@
 namespace net_hub
 
-pub const PRACTICE_DRILL_COUNT: u64 = 8
+pub const PRACTICE_DRILL_COUNT: u64 = 12
 
 @derive(Eq, Show)
 pub struct PracticeDrill {
@@ -129,7 +129,7 @@ pub fn get_practice_drill(index: u64) -> PracticeDrill {
             hint: "Before picking the longest /26 prefix, verify whether .200 actually falls inside .128/26!",
             worked_solution: "1. 10.12.45.128/26 covers .128 through .191 ONLY (block size 64), so .200 does NOT match route D!\n2. Matching routes are /0, /16, and /24.\n3. Longest matching prefix is 10.12.45.0/24 -> Dist.",
         }
-    } else {
+    } else if slot == 7 {
         PracticeDrill {
             id: 7,
             track: "BGP Path Selection",
@@ -145,6 +145,74 @@ pub fn get_practice_drill(index: u64) -> PracticeDrill {
             canonical_answer: "Path A (higher LOCAL_PREF wins before AS-PATH length)",
             hint: "In standard BGP best-path selection, LOCAL_PREF is step 1 (after Weight); AS-PATH is step 2.",
             worked_solution: "1. BGP evaluates highest LOCAL_PREF (200 > 100) before shortest AS-PATH.\n2. Network operators deliberately raise LOCAL_PREF on primary transit/peering links even when the AS-PATH is longer.",
+        }
+    } else if slot == 8 {
+        PracticeDrill {
+            id: 8,
+            track: "CCNA - IPv6 & NDP",
+            title: "Stateful DHCPv6 Default Gateway Source",
+            prompt: "An enterprise VLAN runs Stateful DHCPv6 (RA flags M=1, A=0). How does an IPv6 host learn its default gateway address?",
+            choices: [
+                "DHCPv6 Option 3 (Router) from UDP port 547",
+                "ICMPv6 Router Advertisement (RA) source Link-Local (fe80::) address",
+                "ARP broadcast to ff:ff:ff:ff:ff:ff",
+                "EUI-64 derivation from the VLAN ID",
+            ],
+            correct_index: 1,
+            canonical_answer: "ICMPv6 Router Advertisement (RA) source Link-Local (fe80::) address",
+            hint: "Unlike IPv4 DHCP Option 3, DHCPv6 does NOT carry a default gateway option.",
+            worked_solution: "1. Even when M=1 tells hosts to lease their Global Unicast IPv6 address from a Stateful DHCPv6 server, DHCPv6 has no default-router option.\n2. IPv6 hosts ALWAYS learn their default gateway from the router's ICMPv6 Router Advertisement (Type 134) using the router's fe80:: Link-Local address.",
+        }
+    } else if slot == 9 {
+        PracticeDrill {
+            id: 9,
+            track: "CCNA - OSPFv2 Triage",
+            title: "OSPF Neighbor Stuck in EXSTART / EXCHANGE",
+            prompt: "Two routers on a /30 link discover each other in `show ip ospf neighbor`, reach EXSTART, and reset repeatedly. Hello/Dead timers and Area 0 match. What is the prime suspect?",
+            choices: [
+                "Interface IP MTU mismatch between the two router ports",
+                "Missing default-information originate",
+                "Different OSPF process IDs (router ospf 1 vs router ospf 10)",
+                "HSRP preempt is disabled",
+            ],
+            correct_index: 0,
+            canonical_answer: "Interface IP MTU mismatch between the two router ports",
+            hint: "OSPF Database Description (DBD) packets check interface IP MTU right at EXSTART/EXCHANGE.",
+            worked_solution: "1. OSPF process IDs are locally significant only and do not need to match.\n2. Hello packets pass basic Area/Timer/Subnet checks so neighbors reach 2-WAY -> EXSTART.\n3. During EXSTART/EXCHANGE, DBD packets carry each interface's IP MTU; if mismatched (e.g. 1500 vs 9000), the adjacency stalls and resets.",
+        }
+    } else if slot == 10 {
+        PracticeDrill {
+            id: 10,
+            track: "Security+ - PKI & Crypto",
+            title: "Digital Signature Key Usage for Non-Repudiation",
+            prompt: "Alice wants to digitally sign a firmware manifest so any NOC engineer can verify authenticity, integrity, and non-repudiation. Which key signs the hash digest?",
+            choices: [
+                "The NOC team's shared AES-256-GCM symmetric key",
+                "Each NOC engineer's Public Key",
+                "Alice's Private Key (verified using Alice's Public Key)",
+                "Alice's Public Key (verified using Alice's Private Key)",
+            ],
+            correct_index: 2,
+            canonical_answer: "Alice's Private Key (verified using Alice's Public Key)",
+            hint: "Only Alice possesses her Private Key, which proves Alice (and nobody else) produced the signature.",
+            worked_solution: "1. Digital signatures reverse encryption key direction: Alice hashes the manifest (SHA-256) and signs the digest with Alice's PRIVATE key.\n2. Any engineer verifies the signature using Alice's X.509 PUBLIC key, proving integrity, authenticity, and non-repudiation.",
+        }
+    } else {
+        PracticeDrill {
+            id: 11,
+            track: "Security+ - AAA & Access",
+            title: "TACACS+ vs RADIUS for Router CLI Authorization",
+            prompt: "Your security team requires granular per-command CLI authorization and full AAA payload encryption for SSH logins to core routers. Which protocol fits best?",
+            choices: [
+                "RADIUS over UDP 1812/1813",
+                "TACACS+ over TCP 49",
+                "SNMPv2c over UDP 161",
+                "Kerberos without NTP synchronization",
+            ],
+            correct_index: 1,
+            canonical_answer: "TACACS+ over TCP 49",
+            hint: "Compare which AAA protocol separates Authentication from per-command Authorization and encrypts the entire packet.",
+            worked_solution: "1. RADIUS (UDP 1812/1813) combines AuthN + AuthZ and only encrypts the password attribute, making it ideal for 802.1X Wi-Fi/VPN network access.\n2. TACACS+ (TCP 49) encrypts the entire AAA body and separates AuthN, AuthZ, and Accounting so every typed router CLI command can be authorized and logged.",
         }
     }
 }

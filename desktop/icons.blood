@@ -1,0 +1,304 @@
+namespace net_hub_desktop
+
+priv const ICON_TAU: f32 = 6.2831855
+priv const ICON_PI: f32 = 3.1415927
+priv const ICON_HALF_PI: f32 = 1.5707963
+
+pub fn stroke_round(ink: ui.Color, w: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: w, ink, caps: ui.CAP_ROUND }
+}
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x, y)
+}
+
+/// Brand mark placed to the right of the macOS traffic-light reserve (connected 3-node topology).
+pub fn draw_icon_brand_mark(mut v: ui.View<DesktopMsg>, key: str, accent: ui.Color, fg: ui.Color) {
+    v.stack(key, ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect { x: 1.0, y: 1.0, w: 16.0, h: 16.0 },
+            fill: accent.with_alpha(0.18),
+            radius: 4.5,
+            border_w: 1.2,
+            border_color: accent,
+        })
+        v.canvas_static("g", ui.Size { w: 18.0, h: 18.0 }) { mut c =>
+            let link_st = stroke_round(accent, 1.4)
+            let node_st = stroke_round(fg, 1.8)
+            c.line(pt(5.5, 12.2), pt(9.0, 5.6), link_st)
+            c.line(pt(9.0, 5.6), pt(12.5, 12.2), link_st)
+            c.line(pt(5.5, 12.2), pt(12.5, 12.2), link_st)
+            c.arc(pt(9.0, 5.6), 1.3, 0.0, ICON_TAU, node_st)
+            c.arc(pt(5.5, 12.2), 1.3, 0.0, ICON_TAU, node_st)
+            c.arc(pt(12.5, 12.2), 1.3, 0.0, ICON_TAU, node_st)
+        }
+    }
+}
+
+/// Obsidian Vault / Knowledge Base closed bound book icon (`BookIcon` from original `Icons.tsx`).
+pub fn draw_icon_vault_book(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        let st = stroke_round(ink, 1.55)
+        // Spine and cover rectangle
+        c.line(pt(5.5, 2.5), pt(16.2, 2.5), st)
+        c.line(pt(16.2, 2.5), pt(16.2, 17.5), st)
+        c.line(pt(16.2, 17.5), pt(5.5, 17.5), st)
+        c.line(pt(3.8, 4.2), pt(3.8, 15.8), st)
+        c.arc(pt(5.5, 4.2), 1.7, ICON_PI, ICON_PI + ICON_HALF_PI, st)
+        c.arc(pt(5.5, 15.8), 1.7, ICON_HALF_PI, ICON_PI, st)
+        // Bottom page fold + bookmark line
+        c.line(pt(5.5, 14.2), pt(16.2, 14.2), st)
+        c.arc(pt(5.5, 15.8), 1.6, ICON_PI, ICON_PI + ICON_HALF_PI, st)
+        c.line(pt(7.8, 6.2), pt(13.5, 6.2), st)
+        c.line(pt(7.8, 9.2), pt(12.2, 9.2), st)
+    }
+}
+
+/// Home / Overview roof & door icon (`HomeIcon`).
+pub fn draw_icon_home(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        let st = stroke_round(ink, 1.55)
+        c.line(pt(2.8, 8.8), pt(10.0, 2.8), st)
+        c.line(pt(10.0, 2.8), pt(17.2, 8.8), st)
+        c.line(pt(4.5, 7.6), pt(4.5, 17.0), st)
+        c.line(pt(15.5, 7.6), pt(15.5, 17.0), st)
+        c.line(pt(4.5, 17.0), pt(15.5, 17.0), st)
+        c.line(pt(8.2, 17.0), pt(8.2, 11.5), st)
+        c.line(pt(8.2, 11.5), pt(11.8, 11.5), st)
+        c.line(pt(11.8, 11.5), pt(11.8, 17.0), st)
+    }
+}
+
+/// Wireframe Globe / Subnet & VLSM Calculator icon (`NetworkIcon`).
+pub fn draw_icon_network(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        let st = stroke_round(ink, 1.5)
+        c.arc(pt(10.0, 10.0), 7.4, 0.0, ICON_TAU, st)
+        c.line(pt(2.8, 10.0), pt(17.2, 10.0), st)
+        c.quad_bezier(pt(10.0, 2.6), pt(14.5, 10.0), pt(10.0, 17.4), st)
+        c.quad_bezier(pt(10.0, 2.6), pt(5.5, 10.0), pt(10.0, 17.4), st)
+    }
+}
+
+/// Practice Drills shield/checkmark target icon.
+pub fn draw_icon_practice(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        let st = stroke_round(ink, 1.55)
+        c.arc(pt(10.0, 10.0), 7.3, 0.0, ICON_TAU, st)
+        c.line(pt(6.6, 10.2), pt(9.0, 12.6), st)
+        c.line(pt(9.0, 12.6), pt(13.8, 7.6), st)
+    }
+}
+
+/// BGP Route Server & Safe Diagnostics crossing route arrows (`RouteIcon`).
+pub fn draw_icon_route(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        let st = stroke_round(ink, 1.55)
+        // Diagonal bottom-left to top-right + arrowhead
+        c.line(pt(3.5, 16.2), pt(16.5, 3.8), st)
+        c.line(pt(12.6, 3.8), pt(16.5, 3.8), st)
+        c.line(pt(16.5, 3.8), pt(16.5, 7.7), st)
+        // Crossing top-left to bottom-right broken path + arrowhead
+        c.line(pt(3.5, 3.8), pt(7.6, 7.8), st)
+        c.line(pt(12.4, 12.2), pt(16.5, 16.2), st)
+        c.line(pt(12.6, 16.2), pt(16.5, 16.2), st)
+        c.line(pt(16.5, 12.3), pt(16.5, 16.2), st)
+    }
+}
+
+/// Terminal `>_` prompt icon (`TerminalIcon`).
+pub fn draw_icon_terminal(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.stack(key, ui.Box { w: .Fixed(20.0), h: .Fixed(20.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect { x: 2.0, y: 3.2, w: 16.0, h: 13.6 },
+            fill: ui.Color.clear(),
+            radius: 2.8,
+            border_w: 1.45,
+            border_color: ink,
+        })
+        v.canvas_static("g", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+            let st = stroke_round(ink, 1.5)
+            c.line(pt(5.5, 7.3), pt(8.6, 10.0), st)
+            c.line(pt(8.6, 10.0), pt(5.5, 12.7), st)
+            c.line(pt(10.2, 12.8), pt(14.2, 12.8), st)
+        }
+    }
+}
+
+/// Portable Bundle / Export archive box icon.
+pub fn draw_icon_bundle(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.stack(key, ui.Box { w: .Fixed(20.0), h: .Fixed(20.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect { x: 3.2, y: 6.8, w: 13.6, h: 10.2 },
+            fill: ui.Color.clear(),
+            radius: 2.0,
+            border_w: 1.45,
+            border_color: ink,
+        })
+        v.canvas_static("g", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+            let st = stroke_round(ink, 1.45)
+            c.line(pt(2.4, 6.8), pt(17.6, 6.8), st)
+            c.line(pt(4.2, 3.6), pt(15.8, 3.6), st)
+            c.line(pt(4.2, 3.6), pt(2.6, 6.8), st)
+            c.line(pt(15.8, 3.6), pt(17.4, 6.8), st)
+            c.line(pt(8.2, 10.5), pt(11.8, 10.5), st)
+        }
+    }
+}
+
+/// Sun / Moon theme toggle icon.
+pub fn draw_icon_theme(mut v: ui.View<DesktopMsg>, key: str, dark_mode: bool, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+        let st = stroke_round(ink, 1.5)
+        if dark_mode {
+            // Crescent moon
+            c.arc(pt(10.4, 10.0), 5.6, 0.55, 5.15, st)
+            c.quad_bezier(pt(13.2, 5.1), pt(8.6, 9.6), pt(15.2, 12.9), st)
+        } else {
+            // Sun core + 8 rays
+            c.arc(pt(10.0, 10.0), 3.6, 0.0, ICON_TAU, st)
+            c.line(pt(10.0, 2.5), pt(10.0, 4.4), st)
+            c.line(pt(10.0, 15.6), pt(10.0, 17.5), st)
+            c.line(pt(2.5, 10.0), pt(4.4, 10.0), st)
+            c.line(pt(15.6, 10.0), pt(17.5, 10.0), st)
+            c.line(pt(4.7, 4.7), pt(6.1, 6.1), st)
+            c.line(pt(13.9, 13.9), pt(15.3, 15.3), st)
+            c.line(pt(15.3, 4.7), pt(13.9, 6.1), st)
+            c.line(pt(6.1, 13.9), pt(4.7, 15.3), st)
+        }
+    }
+}
+
+/// Small 14x14 folder icon (`open` draws open flap crease).
+pub fn draw_icon_folder(mut v: ui.View<DesktopMsg>, key: str, is_open: bool, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 15.0, h: 15.0 }) { mut c =>
+        let st = stroke_round(ink, 1.35)
+        c.line(pt(1.8, 3.6), pt(5.8, 3.6), st)
+        c.line(pt(5.8, 3.6), pt(7.2, 5.2), st)
+        c.line(pt(7.2, 5.2), pt(13.2, 5.2), st)
+        c.line(pt(13.2, 5.2), pt(13.2, 12.0), st)
+        c.line(pt(13.2, 12.0), pt(1.8, 12.0), st)
+        c.line(pt(1.8, 12.0), pt(1.8, 3.6), st)
+        if is_open {
+            c.line(pt(2.2, 7.6), pt(12.8, 7.6), st)
+        }
+    }
+}
+
+/// Small 14x14 dog-eared Markdown file icon (`DocumentIcon`).
+pub fn draw_icon_doc(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+        let st = stroke_round(ink, 1.25)
+        c.line(pt(3.0, 1.8), pt(8.6, 1.8), st)
+        c.line(pt(8.6, 1.8), pt(11.2, 4.4), st)
+        c.line(pt(11.2, 4.4), pt(11.2, 12.2), st)
+        c.line(pt(11.2, 12.2), pt(3.0, 12.2), st)
+        c.line(pt(3.0, 12.2), pt(3.0, 1.8), st)
+        c.line(pt(8.6, 1.8), pt(8.6, 4.4), st)
+        c.line(pt(8.6, 4.4), pt(11.2, 4.4), st)
+        c.line(pt(5.0, 7.2), pt(9.2, 7.2), st)
+        c.line(pt(5.0, 9.6), pt(8.4, 9.6), st)
+    }
+}
+
+/// 12x12 tree chevron (`down` vs `right`).
+pub fn draw_icon_chevron(mut v: ui.View<DesktopMsg>, key: str, down: bool, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        let st = stroke_round(ink, 1.45)
+        if down {
+            c.line(pt(3.0, 4.5), pt(6.0, 7.8), st)
+            c.line(pt(6.0, 7.8), pt(9.0, 4.5), st)
+        } else {
+            c.line(pt(4.5, 3.0), pt(7.8, 6.0), st)
+            c.line(pt(7.8, 6.0), pt(4.5, 9.0), st)
+        }
+    }
+}
+
+/// 14x14 Search magnifying glass.
+pub fn draw_icon_search(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+        let st = stroke_round(ink, 1.4)
+        c.arc(pt(6.2, 6.2), 3.7, 0.0, ICON_TAU, st)
+        c.line(pt(9.0, 9.0), pt(12.2, 12.2), st)
+    }
+}
+
+/// 13x13 Plus icon (`+`).
+pub fn draw_icon_plus(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 13.0, h: 13.0 }) { mut c =>
+        let st = stroke_round(ink, 1.5)
+        c.line(pt(6.5, 2.5), pt(6.5, 10.5), st)
+        c.line(pt(2.5, 6.5), pt(10.5, 6.5), st)
+    }
+}
+
+/// 13x13 Refresh circular arrow icon.
+pub fn draw_icon_refresh(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 13.0, h: 13.0 }) { mut c =>
+        let st = stroke_round(ink, 1.4)
+        c.arc(pt(6.5, 6.5), 4.0, 0.4, 5.2, st)
+        c.line(pt(8.2, 2.4), pt(10.6, 2.8), st)
+        c.line(pt(10.6, 2.8), pt(10.0, 5.1), st)
+    }
+}
+
+/// 14x14 Back / Forward navigation arrow icon.
+pub fn draw_icon_nav_arrow(mut v: ui.View<DesktopMsg>, key: str, forward: bool, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+        let st = stroke_round(ink, 1.6)
+        if forward {
+            c.line(pt(5.0, 3.0), pt(9.2, 7.0), st)
+            c.line(pt(9.2, 7.0), pt(5.0, 11.0), st)
+        } else {
+            c.line(pt(9.0, 3.0), pt(4.8, 7.0), st)
+            c.line(pt(4.8, 7.0), pt(9.0, 11.0), st)
+        }
+    }
+}
+
+/// VS Code TitleBar Layout Icon: Toggle Left Sidebar (`16x16`).
+pub fn draw_icon_layout_sidebar(mut v: ui.View<DesktopMsg>, key: str, open: bool, ink: ui.Color) {
+    v.stack(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect { x: 1.5, y: 2.5, w: 13.0, h: 11.0 },
+            fill: ui.Color.clear(),
+            radius: 2.0,
+            border_w: 1.35,
+            border_color: ink,
+        })
+        if open {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect { x: 2.5, y: 3.5, w: 4.0, h: 9.0 },
+                fill: ink.with_alpha(0.55),
+                radius: 1.0,
+            })
+        }
+        v.canvas_static("div", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+            c.line(pt(6.6, 3.0), pt(6.6, 13.0), stroke_round(ink, 1.25))
+        }
+    }
+}
+
+/// VS Code TitleBar Layout Icon: Toggle Bottom Terminal Drawer (`16x16`).
+pub fn draw_icon_layout_terminal(mut v: ui.View<DesktopMsg>, key: str, open: bool, ink: ui.Color) {
+    v.stack(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect { x: 1.5, y: 2.5, w: 13.0, h: 11.0 },
+            fill: ui.Color.clear(),
+            radius: 2.0,
+            border_w: 1.35,
+            border_color: ink,
+        })
+        if open {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect { x: 2.5, y: 9.4, w: 11.0, h: 3.1 },
+                fill: ink.with_alpha(0.55),
+                radius: 1.0,
+            })
+        }
+        v.canvas_static("div", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+            c.line(pt(2.0, 9.2), pt(14.0, 9.2), stroke_round(ink, 1.25))
+        }
+    }
+}

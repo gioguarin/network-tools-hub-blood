@@ -211,6 +211,76 @@ pub fn resolve_relative_md_link(from_scoped: str, href: str) -> str fails { Vaul
     "$prefix/$joined"
 }
 
+@derive(Eq, Show)
+pub struct MarkdownLink {
+    pub label: str
+    pub href: str
+    pub target_scoped: str
+}
+
+/// Extracts all valid relative `.md` links (`[Label](path.md)`) on a single Markdown line,
+/// resolving each against `from_scoped` via `resolve_relative_md_link`.
+pub fn extract_line_internal_links(from_scoped: str, line: str) -> Vec<MarkdownLink> {
+    let out: Vec<MarkdownLink> = []
+    let n = line.len()
+    let pos: u64 = 0
+    while pos + 4 < n {
+        let .Ok(open_b) = (try { line.find_from("[", pos)? }) else {
+            break
+        }
+        // Skip image syntax `![alt](...)`
+        if open_b > 0 && line.byte(open_b - 1) == '!' {
+            pos = open_b + 1
+            continue
+        }
+        let .Ok(mid) = (try { line.find_from("](", open_b + 1)? }) else {
+            break
+        }
+        let .Ok(close_p) = (try { line.find_from(")", mid + 2)? }) else {
+            break
+        }
+        if line.is_char_boundary(open_b + 1)
+            && line.is_char_boundary(mid)
+            && line.is_char_boundary(mid + 2)
+            && line.is_char_boundary(close_p)
+        {
+            let label = "${line[(open_b + 1)..mid]}".trim()
+            let href = "${line[(mid + 2)..close_p]}".trim()
+            if !label.is_empty() && !href.is_empty() && !href.contains("://") && !href.starts_with("#") {
+                if (try { resolve_relative_md_link(from_scoped, href)? }) is .Ok(resolved) {
+                    out.push(MarkdownLink {
+                        label,
+                        href,
+                        target_scoped: resolved,
+                    })
+                }
+            }
+        }
+        pos = close_p + 1
+    }
+    out
+}
+
+/// Extracts all valid internal Markdown links across an entire document, skipping fenced code blocks.
+pub fn extract_doc_internal_links(from_scoped: str, markdown: str) -> Vec<MarkdownLink> {
+    let out: Vec<MarkdownLink> = []
+    let in_code = false
+    for line in markdown.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("```") {
+            in_code = !in_code
+            continue
+        }
+        if !in_code {
+            let line_links = extract_line_internal_links(from_scoped, line)
+            for lk in line_links {
+                out.push(lk.clone())
+            }
+        }
+    }
+    out
+}
+
 pub fn render_markdown_safe_html(src: str) -> str {
     md.to_html_with(src, md.Options { flavor: .Gfm, unsafe_html: false, heading_ids: true })
 }

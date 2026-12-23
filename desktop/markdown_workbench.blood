@@ -1,0 +1,953 @@
+namespace net_hub_desktop
+
+@derive(Copy, Eq, Show)
+pub enum DocViewMode {
+    Preview
+    Split
+    Edit
+}
+
+/// VS Code + Obsidian dark & light workbench palette (exact tokens from `electron-test/themes.css`).
+@derive(Eq)
+pub struct WorkbenchPalette {
+    pub activity_bg: ui.Color
+    pub titlebar_bg: ui.Color
+    pub sidebar_bg: ui.Color
+    pub header_bg: ui.Color
+    pub editor_bg: ui.Color
+    pub card_bg: ui.Color
+    pub code_bg: ui.Color
+    pub input_bg: ui.Color
+    pub border: ui.Color
+    pub hover_bg: ui.Color
+    pub selection_bg: ui.Color
+    pub accent: ui.Color
+    pub primary_btn: ui.Color
+    pub teal: ui.Color
+    pub gold: ui.Color
+    pub danger: ui.Color
+    pub text_bright: ui.Color
+    pub text_primary: ui.Color
+    pub text_muted: ui.Color
+    pub statusbar_bg: ui.Color
+}
+
+pub fn palette_for(dark: bool) -> WorkbenchPalette {
+    if dark {
+        WorkbenchPalette {
+            activity_bg: ui.Color.from_rgb(0x333333u32, 1.0),
+            titlebar_bg: ui.Color.from_rgb(0x252526u32, 1.0),
+            sidebar_bg: ui.Color.from_rgb(0x252526u32, 1.0),
+            header_bg: ui.Color.from_rgb(0x2d2d30u32, 1.0),
+            editor_bg: ui.Color.from_rgb(0x1e1e1eu32, 1.0),
+            card_bg: ui.Color.from_rgb(0x252526u32, 1.0),
+            code_bg: ui.Color.from_rgb(0x181818u32, 1.0),
+            input_bg: ui.Color.from_rgb(0x3c3c3cu32, 1.0),
+            border: ui.Color.from_rgb(0x3c3c3cu32, 1.0),
+            hover_bg: ui.Color.from_rgb(0x2a2d2eu32, 1.0),
+            selection_bg: ui.Color.from_rgb(0x094771u32, 1.0),
+            accent: ui.Color.from_rgb(0x007accu32, 1.0),
+            primary_btn: ui.Color.from_rgb(0x0e639cu32, 1.0),
+            teal: ui.Color.from_rgb(0x4ec9b0u32, 1.0),
+            gold: ui.Color.from_rgb(0xd7ba7du32, 1.0),
+            danger: ui.Color.from_rgb(0xf48771u32, 1.0),
+            text_bright: ui.Color.from_rgb(0xffffffu32, 1.0),
+            text_primary: ui.Color.from_rgb(0xccccccu32, 1.0),
+            text_muted: ui.Color.from_rgb(0x8c8c8cu32, 1.0),
+            statusbar_bg: ui.Color.from_rgb(0x007accu32, 1.0),
+        }
+    } else {
+        WorkbenchPalette {
+            activity_bg: ui.Color.from_rgb(0x2c2c2cu32, 1.0),
+            titlebar_bg: ui.Color.from_rgb(0xededf0u32, 1.0),
+            sidebar_bg: ui.Color.from_rgb(0xf3f3f5u32, 1.0),
+            header_bg: ui.Color.from_rgb(0xe7e7ebu32, 1.0),
+            editor_bg: ui.Color.from_rgb(0xffffffu32, 1.0),
+            card_bg: ui.Color.from_rgb(0xf8f8fau32, 1.0),
+            code_bg: ui.Color.from_rgb(0xf2f3f5u32, 1.0),
+            input_bg: ui.Color.from_rgb(0xffffffu32, 1.0),
+            border: ui.Color.from_rgb(0xdcdcdeu32, 1.0),
+            hover_bg: ui.Color.from_rgb(0xe6e8ecu32, 1.0),
+            selection_bg: ui.Color.from_rgb(0xd0e7ffu32, 1.0),
+            accent: ui.Color.from_rgb(0x0066ccu32, 1.0),
+            primary_btn: ui.Color.from_rgb(0x0066ccu32, 1.0),
+            teal: ui.Color.from_rgb(0x0b7a66u32, 1.0),
+            gold: ui.Color.from_rgb(0x9a4a06u32, 1.0),
+            danger: ui.Color.from_rgb(0xc72e2eu32, 1.0),
+            text_bright: ui.Color.from_rgb(0x111111u32, 1.0),
+            text_primary: ui.Color.from_rgb(0x252528u32, 1.0),
+            text_muted: ui.Color.from_rgb(0x66666du32, 1.0),
+            statusbar_bg: ui.Color.from_rgb(0x0066ccu32, 1.0),
+        }
+    }
+}
+
+/// Extracts folder group key (`docs/ccna`, `docs/networking`, `vault/notes`, etc.) for the Obsidian folder tree.
+pub fn doc_folder_group(entry: net_hub.DocEntry) -> str {
+    let prefix = match entry.root {
+        .Docs => "docs",
+        .Vault => "vault",
+    }
+    if (try { entry.rel_path.find("/")? }) is .Ok(slash_ix) {
+        if entry.rel_path.is_char_boundary(slash_ix) {
+            return "$prefix/${entry.rel_path[..slash_ix]}"
+        }
+    }
+    "$prefix/root"
+}
+
+pub fn folder_display_label(group: str) -> str {
+    if group == "docs/root" {
+        "00 - Start Here & Index"
+    } else if group == "docs/ccna" {
+        "01 - CCNA 200-301 Blueprint"
+    } else if group == "docs/networking" {
+        "02 - Networking, IPv4/IPv6 & Wireless"
+    } else if group == "docs/routing" {
+        "03 - Routing, OSPF, FHRP & BGP"
+    } else if group == "docs/diagnostics" {
+        "04 - DNS, Traceroute & Wireshark"
+    } else if group == "docs/security" {
+        "05 - CompTIA Security+ (SY0-701)"
+    } else if group == "vault/root" {
+        "Vault Root"
+    } else if group == "vault/notes" {
+        "My Study Notes"
+    } else if group == "vault/labs" {
+        "Saved Subnet & VLSM Labs"
+    } else if group == "vault/drills" {
+        "Worked Practice Drills"
+    } else if group == "vault/diagnostics" {
+        "Captured Diagnostic Logs"
+    } else if group == "vault/terminal" {
+        "Saved Terminal Transcripts"
+    } else {
+        group.clone()
+    }
+}
+
+/// Parses YAML frontmatter tags (`tags:\n  - ccna`) from Markdown content for Obsidian-style tag pills.
+pub fn extract_frontmatter_tags(markdown: str) -> Vec<str> {
+    let tags: Vec<str> = []
+    let lines = markdown.lines()
+    if lines.is_empty() || lines[0].trim() != "---" {
+        return tags
+    }
+    let in_tags = false
+    for i in 1..lines.len() {
+        let raw = lines[i]
+        let t = raw.trim()
+        if t == "---" {
+            break
+        }
+        if t.starts_with("tags:") {
+            in_tags = true
+            continue
+        }
+        if in_tags {
+            if t.starts_with("- ") && t.len() > 2 {
+                tags.push("${t[2..]}".trim())
+            } else if !raw.starts_with(" ") && !raw.starts_with("\t") {
+                in_tags = false
+            }
+        }
+    }
+    tags
+}
+
+// ============================================================================
+// Multiline `ui.doc.Document` Editor Operations (Undo/Redo, Caret, Navigation)
+// ============================================================================
+
+pub fn editor_set_text(mut app: DesktopApp, new_text: str) {
+    let len = new_text.len()
+    app.editor_doc = ui.doc.Document.new(new_text.clone(), ui.doc.HistoryLimit { edits: 96, bytes: 1_048_576 })
+    app.editor_caret = len
+}
+
+pub fn editor_insert_at_caret(mut app: DesktopApp, inserted: str) {
+    let cur = app.editor_doc.to_str()
+    let safe_pos = ui.doc.boundary(cur, app.editor_caret, .Before)
+    let sel = ui.doc.Selection { anchor: safe_pos, caret: safe_pos }
+    let rev = app.editor_doc.rev()
+    if app.editor_doc.apply(rev, .Replace { selection: sel, text: inserted.clone() }) is .Some(delta) {
+        app.editor_caret = delta.at + delta.inserted_len
+        app.editor_dirty = true
+    }
+}
+
+pub fn editor_newline_auto_indent(mut app: DesktopApp) {
+    let cur = app.editor_doc.to_str()
+    let pos = ui.doc.boundary(cur, app.editor_caret, .Before)
+    // Inspect current line prefix up to `pos` to continue `- ` Markdown bullet lists cleanly
+    let line_start: u64 = 0
+    let k = pos
+    while k > 0 {
+        if cur.byte(k - 1) == '\n' {
+            line_start = k
+            break
+        }
+        k -= 1
+    }
+    let prefix = if cur.is_char_boundary(line_start) && cur.is_char_boundary(pos) {
+        "${cur[line_start..pos]}"
+    } else {
+        ""
+    }
+    let trimmed_line = prefix.trim()
+    if trimmed_line == "-" {
+        // Pressing Enter on an empty `- ` bullet closes the list cleanly
+        let sel = ui.doc.Selection { anchor: line_start, caret: pos }
+        if app.editor_doc.apply(app.editor_doc.rev(), .Replace { selection: sel, text: "" }) is .Some(delta) {
+            app.editor_caret = delta.at
+            app.editor_dirty = true
+        }
+        return
+    }
+    let cont = if prefix.starts_with("  - ") {
+        "\n  - "
+    } else if prefix.starts_with("- ") {
+        "\n- "
+    } else {
+        "\n"
+    }
+    editor_insert_at_caret(mut app, cont)
+}
+
+pub fn editor_backspace(mut app: DesktopApp, forward_delete: bool) {
+    let cur = app.editor_doc.to_str()
+    let pos = ui.doc.boundary(cur, app.editor_caret, .Before)
+    if !forward_delete {
+        if pos == 0 {
+            return
+        }
+        let prev = ui.doc.boundary(cur, pos - 1, .Before)
+        let sel = ui.doc.Selection { anchor: prev, caret: pos }
+        if app.editor_doc.apply(app.editor_doc.rev(), .Replace { selection: sel, text: "" }) is .Some(delta) {
+            app.editor_caret = delta.at
+            app.editor_dirty = true
+        }
+    } else {
+        if pos >= cur.len() {
+            return
+        }
+        let next = if pos + 1 >= cur.len() {
+            cur.len()
+        } else {
+            ui.doc.boundary(cur, pos + 1, .After)
+        }
+        let sel = ui.doc.Selection { anchor: pos, caret: next }
+        if app.editor_doc.apply(app.editor_doc.rev(), .Replace { selection: sel, text: "" }) is .Some(delta) {
+            app.editor_caret = delta.at
+            app.editor_dirty = true
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum HorizStep {
+    LeftChar
+    RightChar
+    LineStart
+    LineEnd
+}
+
+pub fn editor_move_horiz(mut app: DesktopApp, step: HorizStep) {
+    let cur = app.editor_doc.to_str()
+    let pos = ui.doc.boundary(cur, app.editor_caret, .Before)
+    match step {
+        .LineStart => {
+            let k = pos
+            while k > 0 && cur.byte(k - 1) != '\n' {
+                k -= 1
+            }
+            app.editor_caret = ui.doc.boundary(cur, k, .Before)
+        }
+        .LineEnd => {
+            let k = pos
+            while k < cur.len() && cur.byte(k) != '\n' {
+                k += 1
+            }
+            app.editor_caret = ui.doc.boundary(cur, k, .Before)
+        }
+        .LeftChar => {
+            if pos > 0 {
+                app.editor_caret = ui.doc.boundary(cur, pos - 1, .Before)
+            }
+        }
+        .RightChar => {
+            if pos < cur.len() {
+                app.editor_caret = if pos + 1 >= cur.len() {
+                    cur.len()
+                } else {
+                    ui.doc.boundary(cur, pos + 1, .After)
+                }
+            }
+        }
+    }
+}
+
+pub fn editor_move_vert(mut app: DesktopApp, down: bool) {
+    let cur = app.editor_doc.to_str()
+    let pos = ui.doc.boundary(cur, app.editor_caret, .Before)
+    let line_start = pos
+    while line_start > 0 && cur.byte(line_start - 1) != '\n' {
+        line_start -= 1
+    }
+    let col_bytes = pos - line_start
+    if !down {
+        if line_start == 0 {
+            app.editor_caret = 0
+            return
+        }
+        let prev_end = line_start - 1
+        let prev_start = prev_end
+        while prev_start > 0 && cur.byte(prev_start - 1) != '\n' {
+            prev_start -= 1
+        }
+        let target = std.num.min<u64>(prev_start + col_bytes, prev_end)
+        app.editor_caret = ui.doc.boundary(cur, target, .Before)
+    } else {
+        let line_end = pos
+        while line_end < cur.len() && cur.byte(line_end) != '\n' {
+            line_end += 1
+        }
+        if line_end >= cur.len() {
+            app.editor_caret = cur.len()
+            return
+        }
+        let next_start = line_end + 1
+        let next_end = next_start
+        while next_end < cur.len() && cur.byte(next_end) != '\n' {
+            next_end += 1
+        }
+        let target = std.num.min<u64>(next_start + col_bytes, next_end)
+        app.editor_caret = ui.doc.boundary(cur, target, .Before)
+    }
+}
+
+pub fn editor_undo_redo(mut app: DesktopApp, redo: bool) {
+    let op: ui.doc.Edit = if redo { .Redo } else { .Undo }
+    if app.editor_doc.apply(app.editor_doc.rev(), op) is .Some(delta) {
+        app.editor_caret = ui.doc.boundary(app.editor_doc.to_str(), delta.at + delta.inserted_len, .Before)
+        app.editor_dirty = true
+    }
+}
+
+pub fn editor_jump_to_line_end(mut app: DesktopApp, line_ix: u64) {
+    let cur = app.editor_doc.to_str()
+    let seen_line: u64 = 0
+    let i: u64 = 0
+    while i < cur.len() {
+        if seen_line == line_ix {
+            let end = i
+            while end < cur.len() && cur.byte(end) != '\n' {
+                end += 1
+            }
+            app.editor_caret = end
+            app.editor_focused = true
+            return
+        }
+        if cur.byte(i) == '\n' {
+            seen_line += 1
+        }
+        i += 1
+    }
+    app.editor_caret = cur.len()
+    app.editor_focused = true
+}
+
+// ============================================================================
+// Obsidian Dual-Root Folder Explorer Tree (Left Resizable SidePanel)
+// ============================================================================
+
+priv fn draw_doc_tree_row(
+    mut v: ui.View<DesktopMsg>,
+    doc_index: u64,
+    doc: net_hub.DocEntry,
+    is_selected: bool,
+    p: WorkbenchPalette,
+) {
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets { left: 22.0, right: 8.0, top: 5.0, bottom: 5.0 },
+        radius: 5.0,
+        bg: .Some(if is_selected { p.selection_bg } else { ui.Color.clear() }),
+        hover_bg: .Some(if is_selected { p.selection_bg } else { p.hover_bg }),
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(if is_selected { p.text_bright } else { p.text_primary }),
+        font: ui.Font.sized(12.2, if is_selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }),
+    })
+    let ico_col = if is_selected { p.text_bright } else if doc.root is .Vault { p.teal } else { p.text_muted }
+
+    v.row("tree_doc_$doc_index", ui.Box { w: .Fill, align: .Center, gap: 6.0, style: row_st }) { mut v =>
+        v.on_click(.OpenDocScoped { scoped_path: doc.scoped_path.clone() })
+        draw_icon_doc(mut v, "ic", ico_col)
+        v.text("tl", doc.title, txt_st)
+    }
+}
+
+pub fn draw_obsidian_explorer_sidebar(
+    s: DesktopApp,
+    mut v: ui.View<DesktopMsg>,
+    p: WorkbenchPalette,
+    kth: ui.tokens.Theme,
+) {
+    let side_st = v.style(ui.Style {
+        bg: .Some(p.sidebar_bg),
+    })
+    let top_hdr_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 9.0),
+        bg: .Some(p.header_bg),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let search_wrap_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 8.0),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let bot_bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 8.0),
+        bg: .Some(p.header_bg),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let sec_lbl = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_BOLD) })
+    let grp_lbl = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
+    let cnt_lbl = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_MONO) })
+    let sub_lbl = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_MONO) })
+    let sm_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 5.0 }
+    let pri_sm_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: 5.0 }
+
+    v.col("side_panel", ui.Box { w: .Fixed(s.sidebar_w), h: .Fill, style: side_st }) { mut v =>
+        // Explorer Header
+        v.row("exp_hdr", ui.Box { w: .Fill, align: .Center, gap: 6.0, style: top_hdr_st }) { mut v =>
+            v.text("t", "KNOWLEDGE VAULT", sec_lbl)
+            v.space()
+            v.text("cnt", "${s.all_docs.len()} md", cnt_lbl)
+        }
+
+        // Fuzzy Search Input with Magnifying Glass
+        v.row("exp_search_row", ui.Box { w: .Fill, align: .Center, gap: 6.0, style: search_wrap_st }) { mut v =>
+            draw_icon_search(mut v, "s_ico", p.text_muted)
+            v.field(
+                "kb_search",
+                "Fuzzy search CCNA, Sec+, BGP, OSPF...",
+                s.search_query,
+                ui.FieldSpec { w: .Fill, h: .Fixed(28.0) },
+                { move q => DesktopMsg.SetSearchQuery { value: move q } },
+            )
+        }
+
+        // Scrollable Folder Tree (or Ranked Fuzzy Results when search query is non-empty)
+        v.scroll("kb_tree", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 8.0) }) }) { mut v =>
+            if !s.search_query.trim().is_empty() {
+                v.text("srch_hdr", "TOP FUZZY MATCHES (${s.filtered_docs.len()})", sec_lbl)
+                if s.filtered_docs.is_empty() {
+                    v.text("no_hit", "No notes match '${s.search_query}'.", sub_lbl)
+                }
+                for i in 0..s.filtered_docs.len() {
+                    let hit = s.filtered_docs[i]
+                    let is_sel = hit.scoped_path == s.selected_doc_scoped
+                    let hit_st = v.style(ui.Style {
+                        pad: ui.Insets.xy(8.0, 6.0),
+                        radius: 6.0,
+                        bg: .Some(if is_sel { p.selection_bg } else { p.card_bg }),
+                        hover_bg: .Some(if is_sel { p.selection_bg } else { p.hover_bg }),
+                        border_w: 1.0,
+                        border: .Some(if is_sel { p.accent } else { p.border }),
+                    })
+                    let h_ttl = v.style(ui.Style {
+                        color: .Some(if is_sel { p.text_bright } else { p.text_primary }),
+                        font: ui.Font.sized(12.2, ui.FACE_SEMIBOLD),
+                    })
+                    v.col("fhit_$i", ui.Box { w: .Fill, gap: 2.0, style: hit_st }) { mut v =>
+                        v.on_click(.OpenDocScoped { scoped_path: hit.scoped_path.clone() })
+                        v.row("r", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                            ui.kit.badge(mut v, "rk", "#${i + 1}", .Accent, kth)
+                            v.text("t", hit.title, h_ttl)
+                        }
+                        v.text("p", hit.scoped_path, sub_lbl)
+                    }
+                }
+            } else {
+                // Grouped Obsidian Folder Tree across Built-In Curriculum & Personal Vault
+                let groups: [str; 12] = [
+                    "docs/root",
+                    "docs/ccna",
+                    "docs/networking",
+                    "docs/routing",
+                    "docs/diagnostics",
+                    "docs/security",
+                    "vault/root",
+                    "vault/notes",
+                    "vault/labs",
+                    "vault/drills",
+                    "vault/diagnostics",
+                    "vault/terminal",
+                ]
+
+                v.text("sec_cur", "PRE-BAKED CURRICULUM (READ-ONLY)", sec_lbl)
+                for gi in 0..12u64 {
+                    if gi == 6 {
+                        v.row("vhdr_sp", ui.Box { style: v.style(ui.Style { pad: ui.Insets { top: 10.0, bottom: 2.0, left: 0.0, right: 0.0 } }) }) { mut v =>
+                            v.text("sec_vlt", "MY PERSONAL VAULT (WRITABLE)", sec_lbl)
+                        }
+                    }
+                    let grp = groups[gi]
+                    let matching_indices: Vec<u64> = []
+                    for di in 0..s.all_docs.len() {
+                        if doc_folder_group(s.all_docs[di]) == grp {
+                            matching_indices.push(di)
+                        }
+                    }
+                    if matching_indices.is_empty() && gi != 7 {
+                        continue
+                    }
+                    let is_collapsed = s.collapsed_folders.contains(grp)
+                    let is_open = !is_collapsed
+                    let folder_row_st = v.style(ui.Style {
+                        pad: ui.Insets.xy(6.0, 5.0),
+                        radius: 5.0,
+                        hover_bg: .Some(p.hover_bg),
+                    })
+                    let folder_tint = if gi >= 6 { p.teal } else { p.gold }
+                    v.row("fgrp_$gi", ui.Box { w: .Fill, align: .Center, gap: 5.0, style: folder_row_st }) { mut v =>
+                        v.on_click(.ToggleFolderGroup { group: grp.clone() })
+                        draw_icon_chevron(mut v, "chv", is_open, p.text_muted)
+                        draw_icon_folder(mut v, "fld", is_open, folder_tint)
+                        v.text("lbl", folder_display_label(grp), grp_lbl)
+                        v.space()
+                        v.text("n", "${matching_indices.len()}", cnt_lbl)
+                    }
+                    if is_open {
+                        if matching_indices.is_empty() && gi == 7 {
+                            let hint_pad = v.style(ui.Style {
+                                pad: ui.Insets { left: 24.0, top: 3.0, bottom: 3.0, right: 6.0 },
+                                color: .Some(p.text_muted),
+                                font: ui.Font.sized(11.2, ui.FACE_REGULAR),
+                            })
+                            v.text("empty_notes_hint", "Click '+ New Note' below to start writing.", hint_pad)
+                        }
+                        for mi in 0..matching_indices.len() {
+                            let doc_ix = matching_indices[mi]
+                            let d = s.all_docs[doc_ix]
+                            let sel = d.scoped_path == s.selected_doc_scoped
+                            draw_doc_tree_row(mut v, doc_ix, d, sel, p)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Explorer Action Bar (`+ New Note`, `Refresh`, `Bundles`)
+        v.row("exp_actions", ui.Box { w: .Fill, align: .Center, gap: 6.0, style: bot_bar_st }) { mut v =>
+            ui.kit.button(mut v, "btn_new_note", "+ New Note", pri_sm_btn, kth, .StartNewVaultNote)
+            ui.kit.button(mut v, "btn_ref_tree", "Refresh", sm_btn, kth, .RefreshDocs)
+            v.space()
+            ui.kit.button(mut v, "btn_go_bundles", "Export", sm_btn, kth, .SwitchSection { section: .Bundles })
+        }
+    }
+}
+
+// ============================================================================
+// Obsidian Markdown Reader + Multiline Editor + 50/50 Live Split View
+// ============================================================================
+
+priv fn draw_markdown_rendered_pane(
+    key_prefix: str,
+    scoped_path: str,
+    markdown: str,
+    mut v: ui.View<DesktopMsg>,
+    p: WorkbenchPalette,
+) {
+    let md_h1 = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(22.0, ui.FACE_BOLD) })
+    let md_h2 = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(16.5, ui.FACE_BOLD) })
+    let md_h3 = v.style(ui.Style { color: .Some(p.teal), font: ui.Font.sized(14.2, ui.FACE_SEMIBOLD) })
+    let md_body = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(13.2, ui.FACE_REGULAR) })
+    let md_bullet = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(13.2, ui.FACE_REGULAR) })
+    let md_mono = v.style(ui.Style { color: .Some(p.gold), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+    let md_tbl = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(11.8, ui.FACE_MONO) })
+    let quote_box = v.style(ui.Style {
+        pad: ui.Insets { left: 12.0, right: 12.0, top: 8.0, bottom: 8.0 },
+        radius: 6.0,
+        bg: .Some(p.card_bg),
+        border_w: 1.0,
+        border: .Some(p.accent),
+    })
+    let code_line_box = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 2.0),
+        bg: .Some(p.code_bg),
+    })
+    let tbl_hdr_box = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 3.0),
+        bg: .Some(p.header_bg),
+    })
+    let tbl_row_box = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 2.0),
+        bg: .Some(p.card_bg),
+    })
+    let link_chip_st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 3.0),
+        radius: 5.0,
+        bg: .Some(p.accent.with_alpha(0.16)),
+        hover_bg: .Some(p.selection_bg),
+        border_w: 1.0,
+        border: .Some(p.accent),
+    })
+    let link_txt_st = v.style(ui.Style {
+        color: .Some(p.text_bright),
+        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD),
+    })
+    let pane_pad = v.style(ui.Style { pad: ui.Insets.xy(24.0, 18.0) })
+
+    v.scroll("${key_prefix}_scroll", ui.Box { w: .Fill, h: .Fill, gap: 5.0, style: pane_pad }) { mut v =>
+        //YAML frontmatter tag pills at top of document
+        let tags = extract_frontmatter_tags(markdown)
+        if !tags.is_empty() {
+            let tag_pill_st = v.style(ui.Style {
+                pad: ui.Insets.xy(7.0, 2.0),
+                radius: 10.0,
+                bg: .Some(p.teal.with_alpha(0.16)),
+                border_w: 1.0,
+                border: .Some(p.teal.with_alpha(0.55)),
+            })
+            let tag_pill_txt = v.style(ui.Style { color: .Some(p.teal), font: ui.Font.sized(11.0, ui.FACE_MONO) })
+            v.row("fm_tags", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                for ti in 0..tags.len() {
+                    v.row("tg_$ti", ui.Box { style: tag_pill_st }) { mut v =>
+                        v.text("t", "#${tags[ti]}", tag_pill_txt)
+                    }
+                }
+            }
+        }
+
+        let lines = markdown.lines()
+        let in_frontmatter = false
+        let in_code = false
+        for li in 0..lines.len() {
+            let line = lines[li]
+            let trimmed = line.trim()
+            if li == 0 && trimmed == "---" {
+                in_frontmatter = true
+                continue
+            }
+            if in_frontmatter {
+                if trimmed == "---" {
+                    in_frontmatter = false
+                }
+                continue
+            }
+            if trimmed.starts_with("```") {
+                in_code = !in_code
+                continue
+            }
+            if in_code {
+                v.row("cd_$li", ui.Box { w: .Fill, style: code_line_box }) { mut v =>
+                    v.text("c", if line.is_empty() { " " } else { line }, md_mono)
+                }
+                continue
+            }
+            if trimmed.is_empty() {
+                v.rect("sp_$li", ui.Box { w: .Fill, h: .Fixed(4.0) })
+                continue
+            }
+
+            if trimmed.starts_with("|") {
+                if trimmed.contains("---") {
+                    continue
+                }
+                let is_tbl_hdr = li + 1 < lines.len() && lines[li + 1].trim().starts_with("|") && lines[li + 1].contains("---")
+                let tbox = if is_tbl_hdr { tbl_hdr_box } else { tbl_row_box }
+                v.row("tb_$li", ui.Box { w: .Fill, style: tbox }) { mut v =>
+                    v.text("t", trimmed, md_tbl)
+                }
+            } else if trimmed.starts_with("# ") && trimmed.is_char_boundary(2) {
+                v.text("h1_$li", "${trimmed[2..]}", md_h1)
+                let rule_st = v.style(ui.Style { bg: .Some(p.border) })
+                v.rect("hr_$li", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+            } else if trimmed.starts_with("## ") && trimmed.is_char_boundary(3) {
+                let top_pad = v.style(ui.Style { pad: ui.Insets { top: 8.0, bottom: 2.0, left: 0.0, right: 0.0 } })
+                v.row("h2w_$li", ui.Box { style: top_pad }) { mut v =>
+                    v.text("h2", "${trimmed[3..]}", md_h2)
+                }
+            } else if trimmed.starts_with("### ") && trimmed.is_char_boundary(4) {
+                v.text("h3_$li", "${trimmed[4..]}", md_h3)
+            } else if trimmed.starts_with("> ") && trimmed.is_char_boundary(2) {
+                v.row("qt_$li", ui.Box { w: .Fill, style: quote_box }) { mut v =>
+                    v.text("q", "${trimmed[2..]}", md_body)
+                }
+            } else if trimmed.starts_with("- ") && trimmed.is_char_boundary(2) {
+                v.text("bl_$li", "  *  ${trimmed[2..]}", md_bullet)
+            } else {
+                v.text("p_$li", line, md_body)
+            }
+
+            // Obsidian clickable internal Markdown links extracted from this line!
+            let int_links = net_hub.extract_line_internal_links(scoped_path, line)
+            if !int_links.is_empty() {
+                v.row("lks_$li", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    for ki in 0..int_links.len() {
+                        let lk = int_links[ki]
+                        let target = lk.target_scoped.clone()
+                        let lbl = "Open Note -> ${lk.label}"
+                        v.row("lk_$ki", ui.Box { align: .Center, gap: 4.0, style: link_chip_st }) { mut v =>
+                            v.on_click(.OpenDocScoped { scoped_path: target })
+                            draw_icon_doc(mut v, "i", p.accent)
+                            v.text("l", lbl, link_txt_st)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_markdown_multiline_editor_pane(
+    s: DesktopApp,
+    mut v: ui.View<DesktopMsg>,
+    p: WorkbenchPalette,
+) {
+    let raw_text = s.editor_doc.to_str()
+    let caret = ui.doc.boundary(raw_text, s.editor_caret, .Before)
+
+    let outer_st = v.style(ui.Style {
+        bg: .Some(p.code_bg),
+        border_w: if s.editor_focused { 1.5 } else { 1.0 },
+        border: .Some(if s.editor_focused { p.accent } else { p.border }),
+    })
+    let gutter_txt = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+    let line_txt = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.8, ui.FACE_MONO) })
+    let heading_txt = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(12.8, ui.FACE_MONO) })
+    let meta_txt = v.style(ui.Style { color: .Some(p.teal), font: ui.Font.sized(12.2, ui.FACE_MONO) })
+    let hint_bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 5.0),
+        bg: .Some(p.header_bg),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let hint_lbl = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_MONO) })
+
+    v.col("md_editor_focus", ui.Box { w: .Fill, h: .Fill, style: outer_st }) { mut v =>
+        v.row("ed_status", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: hint_bar_st }) { mut v =>
+            let foc_str = if s.editor_focused { "EDITOR FOCUSED (Typing active | Cmd+Z Undo | Cmd+S Save)" } else { "CLICK ANY LINE BELOW TO TYPE MULTILINE MARKDOWN" }
+            v.text("fh", foc_str, hint_lbl)
+            v.space()
+            v.text("lc", "${s.editor_doc.line_count()} lines  |  ${raw_text.len()} bytes", hint_lbl)
+        }
+
+        v.scroll("md_editor_scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 10.0) }) }) { mut v =>
+            // Walk lines with exact byte spans so the live `|` caret displays at `caret`
+            let line_start: u64 = 0
+            let line_no: u64 = 0
+            let n = raw_text.len()
+            loop {
+                let line_end = line_start
+                while line_end < n && raw_text.byte(line_end) != '\n' {
+                    line_end += 1
+                }
+                let has_caret = caret >= line_start && caret <= line_end
+                let display_line = if has_caret && s.editor_focused
+                    && raw_text.is_char_boundary(line_start)
+                    && raw_text.is_char_boundary(caret)
+                    && raw_text.is_char_boundary(line_end)
+                {
+                    "${raw_text[line_start..caret]}|${raw_text[caret..line_end]}"
+                } else if raw_text.is_char_boundary(line_start) && raw_text.is_char_boundary(line_end) {
+                    let sl = "${raw_text[line_start..line_end]}"
+                    if sl.is_empty() { " " } else { sl }
+                } else {
+                    " "
+                }
+
+                let row_bg = if has_caret && s.editor_focused {
+                    p.selection_bg.with_alpha(0.35)
+                } else {
+                    ui.Color.clear()
+                }
+                let row_st = v.style(ui.Style {
+                    pad: ui.Insets.xy(6.0, 2.0),
+                    radius: 3.0,
+                    bg: .Some(row_bg),
+                    hover_bg: .Some(p.hover_bg),
+                })
+                let num_str = if line_no + 1 < 10 {
+                    "  ${line_no + 1}"
+                } else if line_no + 1 < 100 {
+                    " ${line_no + 1}"
+                } else {
+                    "${line_no + 1}"
+                }
+                let trimmed = display_line.trim()
+                let st_ln = if trimmed.starts_with("#") {
+                    heading_txt
+                } else if trimmed == "---" || trimmed.starts_with("```") {
+                    meta_txt
+                } else {
+                    line_txt
+                }
+                let click_ln = line_no
+                v.row("ed_ln_$line_no", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: row_st }) { mut v =>
+                    v.on_click(.EditorClickLine { line: click_ln })
+                    v.text("g", num_str, gutter_txt)
+                    v.text("t", display_line, st_ln)
+                }
+
+                if line_end >= n {
+                    break
+                }
+                line_start = line_end + 1
+                line_no += 1
+            }
+        }
+    }
+    v.on_input({ move ev: ui.InputEvent =>
+        match ev.kind {
+            .Down { button, .. } => {
+                if button is .Left {
+                    ui.Reply.Send(DesktopMsg.EditorFocus { focused: true })
+                } else {
+                    ui.Reply.Pass
+                }
+            }
+            .Focus => ui.Reply.Send(DesktopMsg.EditorFocus { focused: true }),
+            .Blur => ui.Reply.Send(DesktopMsg.EditorFocus { focused: false }),
+            .Text { text } => {
+                if ev.mods.cmd || ev.mods.ctrl {
+                    ui.Reply.Pass
+                } else {
+                    ui.Reply.Send(DesktopMsg.EditorInsertText { text })
+                }
+            }
+            .Key { key, .. } => {
+                if ev.mods.cmd {
+                    match key {
+                        .Char { ch } => {
+                            if ch == 115u32 || ch == 83u32 {
+                                ui.Reply.Send(DesktopMsg.SaveEditorNote)
+                            } else if ch == 122u32 || ch == 90u32 {
+                                ui.Reply.Send(DesktopMsg.EditorUndoRedo { redo: ev.mods.shift })
+                            } else {
+                                ui.Reply.Pass
+                            }
+                        }
+                        .Left => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineStart }),
+                        .Right => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineEnd }),
+                        _ => ui.Reply.Pass,
+                    }
+                } else {
+                    match key {
+                        .Enter => ui.Reply.Send(DesktopMsg.EditorNewline),
+                        .Tab => ui.Reply.Send(DesktopMsg.EditorInsertText { text: "  " }),
+                        .Backspace => ui.Reply.Send(DesktopMsg.EditorDelete { forward: false }),
+                        .Delete => ui.Reply.Send(DesktopMsg.EditorDelete { forward: true }),
+                        .Left => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LeftChar }),
+                        .Right => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .RightChar }),
+                        .Home => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineStart }),
+                        .End => ui.Reply.Send(DesktopMsg.EditorMoveHoriz { step: .LineEnd }),
+                        .Up => ui.Reply.Send(DesktopMsg.EditorMoveVert { down: false }),
+                        .Down => ui.Reply.Send(DesktopMsg.EditorMoveVert { down: true }),
+                        _ => ui.Reply.Pass,
+                    }
+                }
+            }
+            .Wheel { .. } => ui.Reply.Pass,
+            _ => ui.Reply.Pass,
+        }
+    })
+}
+
+pub fn draw_obsidian_markdown_workspace(
+    s: DesktopApp,
+    mut v: ui.View<DesktopMsg>,
+    p: WorkbenchPalette,
+    kth: ui.tokens.Theme,
+) {
+    let doc_bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(16.0, 8.0),
+        bg: .Some(p.header_bg),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let path_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.5, ui.FACE_MONO) })
+    let pri_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: 5.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 5.0 }
+
+    let live_md = if s.selected_doc_is_vault {
+        s.editor_doc.to_str()
+    } else {
+        s.selected_doc_content.clone()
+    }
+    let out_link_count = net_hub.extract_doc_internal_links(s.selected_doc_scoped, live_md).len()
+
+    v.col("obsidian_workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Sticky Obsidian Note Header Bar
+        v.row("doc_toolbar", ui.Box { w: .Fill, h: .Fixed(46.0), align: .Center, gap: 8.0, style: doc_bar_st }) { mut v =>
+            draw_icon_doc(mut v, "d_ico", if s.selected_doc_is_vault { p.teal } else { p.accent })
+            if s.selected_doc_is_vault && !(s.doc_view_mode is .Preview) {
+                v.field(
+                    "f_edit_title",
+                    "Vault note title",
+                    s.editor_title,
+                    ui.FieldSpec { w: .Fixed(250.0), h: .Fixed(30.0) },
+                    { move val => DesktopMsg.SetEditorTitle { value: move val } },
+                )
+            } else {
+                v.col("meta_col", ui.Box { gap: 1.0 }) { mut v =>
+                    v.text("dt", s.selected_doc_title, title_st)
+                    v.text("dp", "${s.selected_doc_scoped}  ($out_link_count linked notes)", path_st)
+                }
+            }
+
+            if s.selected_doc_is_vault {
+                let dirty_lbl = if s.editor_dirty { "VAULT (UNSAVED *)" } else { "MY VAULT" }
+                let dirty_tone: ui.kit.BadgeTone = if s.editor_dirty { .Warn } else { .Ok }
+                ui.kit.badge(mut v, "vb", dirty_lbl, dirty_tone, kth)
+            } else {
+                ui.kit.badge(mut v, "cb", "READ-ONLY GUIDE", .Neutral, kth)
+            }
+
+            v.space()
+
+            if !s.selected_doc_is_vault {
+                ui.kit.button(mut v, "btn_fork_edit", "Fork & Edit in My Vault", pri_btn, kth, .ForkDocToVault)
+            } else {
+                let mode_idx: u64 = match s.doc_view_mode {
+                    .Preview => 0,
+                    .Split => 1,
+                    .Edit => 2,
+                }
+                let modes: [str; 3] = ["Preview", "Split", "Edit"]
+                ui.kit.segments(mut v, "doc_mode_seg", modes, mode_idx, 204.0, kth, { ix =>
+                    let m: DocViewMode = if ix == 0 { .Preview } else if ix == 1 { .Split } else { .Edit }
+                    DesktopMsg.SetDocViewMode { mode: m }
+                })
+                if !(s.doc_view_mode is .Preview) {
+                    ui.kit.button(mut v, "btn_ins_sub", "+ Subnet Block", sec_btn, kth, .EditorInsertSubnetSnippet)
+                    ui.kit.button(mut v, "btn_save_ed", "Save Note", pri_btn, kth, .SaveEditorNote)
+                }
+            }
+            ui.kit.button(mut v, "btn_new_top", "+ New Note", sec_btn, kth, .StartNewVaultNote)
+        }
+
+        if !s.selected_doc_is_vault || s.doc_view_mode is .Preview {
+            draw_markdown_rendered_pane("md_prev_only", s.selected_doc_scoped, live_md, mut v, p)
+        } else if s.doc_view_mode is .Edit {
+            draw_markdown_multiline_editor_pane(s, mut v, p)
+        } else {
+            // Obsidian / VS Code 50/50 Live Split Mode!
+            v.row("md_split_panes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("split_left", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_markdown_multiline_editor_pane(s, mut v, p)
+                }
+                let div_st = v.style(ui.Style { bg: .Some(p.border) })
+                v.rect("split_div", ui.Box { w: .Fixed(1.0), h: .Fill, style: div_st })
+                v.col("split_right", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_markdown_rendered_pane("md_split_prev", s.selected_doc_scoped, live_md, mut v, p)
+                }
+            }
+        }
+    }
+}

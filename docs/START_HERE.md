@@ -3,39 +3,33 @@ title: "Start Here - Network Tools Hub & Portable Study Workflow"
 category: "getting-started"
 tags:
   - networking
-  - study-guide
+  - ccna
+  - security-plus
   - obsidian
   - notion
 ---
 
 # Start Here - Network Tools Hub & Portable Study Workflow
 
-Welcome to **Network Tools Hub (Blood Edition)**, an open-source, capability-isolated workbench for learning and practicing network administration, IPv4/VLSM design, routing, DNS/packet diagnostics, and defensive network engineering.
+Welcome to **Network Tools Hub (Blood Edition)**, an open-source macOS workbench modeled on **Obsidian's Markdown vault workflow** combined with **VS Code's resizable panels and pop-up bottom terminal**, pre-loaded with **20 CCNA (200-301) and CompTIA Security+ (SY0-701)** field guides.
 
-## 1. How This Workbench Is Organized
+## 1. Workbench Layout & Quick Controls
 
-1. **Subnet & VLSM Lab**: Compute IPv4 network/broadcast/host ranges (including RFC 3021 `/31` point-to-point links and `/32` host routes), inspect the exact Network-vs-Host bit boundary (`NNNN|HHHH`), split blocks equally, or build non-overlapping **VLSM** VLAN plans.
-2. **Interactive Practice Drills**: Eight hands-on troubleshooting and design scenarios covering magic-number subnetting, default-gateway VLAN mismatches, VLSM sizing, Longest-Prefix Match (LPM) traps, and BGP path selection.
-3. **Safe Diagnostics & Looking Glass**: Run bounded, non-shell `ping`, `traceroute`, and `dig` queries or validate read-only BGP route-server commands for `route-server.he.net` (`AS6939`).
-4. **Portable Knowledge Base (`docs/` + `vault/`)**: Read the built-in curriculum (`docs/`) and save your own tool outputs, worked drills, and study notes directly into `vault/` as standard Markdown files.
+- **Left Activity Bar (Icons)**:
+  - **Knowledge Vault (Obsidian Mode)**: Browse the expandable `docs/` curriculum and `vault/` personal notebook tree, fuzzy-search notes, follow clickable internal `[Markdown Links](INDEX.md)`, and edit/create notes in **Preview**, **Split**, or **Edit** mode.
+  - **Network Tools**: Switch between the **Subnet & VLSM Lab**, **Interactive Practice Drills**, and **Safe Diagnostics & BGP Looking Glass**.
+  - **Resizable Side Panel**: Drag the vertical splitter handle between the side panel and main editor to resize (`180px..560px`), or toggle visibility from the top bar.
+  - **Pop-Up Bottom Terminal (VS Code Style)**: Click the Terminal icon in the Activity Bar or top-right layout controls to pop up the docked bottom terminal, drag its top splitter edge to resize height, switch terminal tabs, and run real network/shell commands (`dig`, `ping`, `traceroute`, `ipconfig`, `netstat`, `arp`, `openssl`, `net_hub`).
 
-## 2. Moving Your Study Bundle to Obsidian or Notion
+## 2. Pre-Baked CCNA & CompTIA Security+ Study Tracks
 
-Every document in `docs/` and `vault/` uses plain UTF-8 Markdown, standard YAML frontmatter (`title`, `category`, `tags`), GitHub Flavored Markdown tables, and relative Markdown links:
+- **Studying for Cisco CCNA (200-301 v1.1)?** Open [CCNA 200-301 Study Blueprint & Cheat Sheet](ccna/00-ccna-200-301-exam-blueprint.md).
+- **Studying for CompTIA Security+ (SY0-701)?** Open [CompTIA Security+ (SY0-701) Study Blueprint & Port Matrix](security/00-security-plus-sy0-701-blueprint.md).
+- **Browsing all 20 guides?** Open [Full Study Vault Index (MOC)](INDEX.md).
 
-- **Move to Obsidian**:
-  1. Click **Export Obsidian Folder** in the desktop app (or run `net_hub bundle-dir ~/Documents/NetAdmin-Vault ./docs ./vault`).
-  2. In Obsidian, choose **Open folder as vault** and pick that folder.
-  3. Open `INDEX.md` to view the linked Map of Content in **Graph View**.
-- **Move to Notion**:
-  1. Click **Export Notion .zip** in the desktop app (or run `net_hub bundle-zip ~/Documents/netadmin-bundle.zip ./docs ./vault`).
-  2. In Notion, click **Import -> Markdown & CSV** and upload `netadmin-bundle.zip`.
+## 3. Zero Lock-In: Move Your Vault to Obsidian or Notion
 
-## 3. Suggested Learning Path
+Every built-in guide in `docs/` and every lab output or personal note saved into `vault/` is plain UTF-8 Markdown with YAML frontmatter and relative links:
 
-- Start with [Curriculum Index](INDEX.md)
-- Master binary boundaries in [01 - IPv4 and Subnetting Fundamentals](networking/01-ipv4-and-subnetting.md)
-- Design multi-VLAN networks in [02 - VLSM and Address Planning](networking/02-vlsm-and-address-planning.md)
-- Understand L2/L3 switching in [03 - Switching, VLANs, ARP, and MTU](networking/03-osi-tcpip-and-switching.md)
-- Learn forwarding decisions in [04 - Routing and Longest-Prefix Match](routing/04-routing-and-longest-prefix-match.md)
-- Inspect internet paths in [05 - BGP Fundamentals and Looking Glass](routing/05-bgp-and-looking-glass.md)
+1. **Obsidian**: Click **Export Obsidian Vault** (or run `net_hub bundle-dir ~/Documents/NetworkAdmin-Obsidian-Vault ./docs ./vault`), then choose **Open folder as vault** in Obsidian and open `INDEX.md` in Graph View.
+2. **Notion**: Click **Export Notion .zip** (or run `net_hub bundle-zip ~/Documents/NetworkAdmin-Notion-Bundle.zip ./docs ./vault`), then choose **Import -> Markdown & CSV** in Notion.

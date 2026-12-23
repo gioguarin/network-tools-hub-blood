@@ -9,62 +9,114 @@ priv fn on_pure_wrapper(
     cmds
 }
 
-test "headless desktop UI renders all 5 workspace sections and preserves Back/Forward navigation" {
+test "titlebar clears macOS traffic lights, split sashes resize sidebar & terminal on mouse drag, and Obsidian split editor works" {
     let roots = net_hub.VaultRoots { docs_base: "/docs", vault_base: "/vault" }
     let app = DesktopApp.new_pure(roots, "/export/obsidian", "/export/notion.zip")
-    let scene = ui.Scene.open<DesktopMsg>(2048u64, 1280.0, 820.0)
+    let scene = ui.Scene.open<DesktopMsg>(4096u64, 1280.0, 820.0)
     scene.prefer(.Instant)
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
 
-    // Initial Overview frame
+    // 1. Default launch opens straight into Obsidian Knowledge Vault mode
     let k0 = scene.step_with(app, mut shell, text, draw_desktop)
     assert k0 is ui.engine.FrameKind.Rebuild { .. }
-    assert app.section == .Overview
+    assert app.section == .Knowledge
 
-    // Switch across all 4 specialized sections and render each frame headlessly
+    // 2. Verify macOS traffic-light clearance: `brand_group` x-coordinate MUST sit >= 80.0 pt!
+    let brand_id = ui.key("desktop_root").child("titlebar").child("brand_group")
+    let .Some(brand_rect) = scene.rect_of(brand_id) else {
+        assert false
+        return
+    }
+    assert brand_rect.x >= 80.0
+    assert brand_rect.y < 38.0
+
+    // 3. Mouse-drag `side_sash` right by +90pt and verify `side_panel` width grows accordingly!
+    let sash_id = side_sash_key()
+    let side_id = ui.key("desktop_root").child("workspace_body").child("side_panel")
+    let .Some(sash_rect) = scene.rect_of(sash_id) else {
+        assert false
+        return
+    }
+    let start_w = app.sidebar_w
+    let sx = sash_rect.x + 2.0
+    let sy = sash_rect.y + 80.0
+    scene.input_with(mut app, .Down { x: sx, y: sy }, draw_desktop, on_pure_wrapper)
+    assert scene.is_dragging()
+    scene.input_with(mut app, .Move { x: sx + 90.0, y: sy }, draw_desktop, on_pure_wrapper)
+    scene.input_with(mut app, .Up { x: sx + 90.0, y: sy }, draw_desktop, on_pure_wrapper)
+    assert !scene.is_dragging()
+    assert app.sidebar_w > start_w + 85.0
+    scene.invalidate()
+    let _ = scene.step_with(app, mut shell, text, draw_desktop)
+    if scene.rect_of(side_id) is .Some(new_side_rect) {
+        assert new_side_rect.w > start_w + 85.0
+    }
+
+    // 4. Pop up VS Code bottom terminal drawer and mouse-drag `term_sash` upward by -70pt to grow height!
+    let _ = step_desktop_pure(mut app, .ToggleTerminal)
+    assert app.terminal_open
+    scene.invalidate()
+    let _ = scene.step_with(app, mut shell, text, draw_desktop)
+
+    let tsash_id = term_sash_key()
+    let .Some(tsash_rect) = scene.rect_of(tsash_id) else {
+        assert false
+        return
+    }
+    let start_th = app.terminal_h
+    let tx = tsash_rect.x + 120.0
+    let ty = tsash_rect.y + 2.0
+    scene.input_with(mut app, .Down { x: tx, y: ty }, draw_desktop, on_pure_wrapper)
+    assert scene.is_dragging()
+    scene.input_with(mut app, .Move { x: tx, y: ty - 70.0 }, draw_desktop, on_pure_wrapper)
+    scene.input_with(mut app, .Up { x: tx, y: ty - 70.0 }, draw_desktop, on_pure_wrapper)
+    assert app.terminal_h > start_th + 65.0
+
+    // Add a second terminal tab and verify multi-tab render
+    let _ = step_desktop_pure(mut app, .TermNewTab)
+    assert app.term_tabs.len() == 2 && app.active_term_tab == 1
+    scene.invalidate()
+    let kt = scene.step_with(app, mut shell, text, draw_desktop)
+    assert kt is ui.engine.FrameKind.Rebuild { .. }
+
+    // 5. Fork current read-only guide into personal vault, type in 50/50 Split mode, and test Undo/Redo
+    let _ = step_desktop_pure(mut app, .ForkDocToVault)
+    assert app.selected_doc_is_vault && app.doc_view_mode == .Split
+    let len_before = app.editor_doc.len()
+    let _ = step_desktop_pure(mut app, .EditorInsertText { text: "\n- Custom OSPF MTU check" })
+    assert app.editor_doc.len() > len_before
+    let _ = step_desktop_pure(mut app, .EditorUndoRedo { redo: false })
+    assert app.editor_doc.len() == len_before
+    scene.invalidate()
+    let ks = scene.step_with(app, mut shell, text, draw_desktop)
+    assert ks is ui.engine.FrameKind.Rebuild { .. }
+
+    // 6. Render remaining sections (Overview, SubnetLab, PracticeDrills #11 Security+, Diagnostics, Bundles, Light mode)
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .Overview })
+    scene.invalidate()
+    assert (scene.step_with(app, mut shell, text, draw_desktop)) is ui.engine.FrameKind.Rebuild { .. }
+
     let _ = step_desktop_pure(mut app, .SwitchSection { section: .SubnetLab })
     scene.invalidate()
-    let k1 = scene.step_with(app, mut shell, text, draw_desktop)
-    assert k1 is ui.engine.FrameKind.Rebuild { .. }
-    assert app.subnet_summary.contains("192.168.10.128/26")
+    assert (scene.step_with(app, mut shell, text, draw_desktop)) is ui.engine.FrameKind.Rebuild { .. }
 
     let _ = step_desktop_pure(mut app, .SwitchSection { section: .PracticeDrills })
-    let _ = step_desktop_pure(mut app, .PickDrillChoice { choice: 2 })
-    assert app.drill_solved[0]
+    let _ = step_desktop_pure(mut app, .SelectDrill { index: 11 })
+    let _ = step_desktop_pure(mut app, .PickDrillChoice { choice: 1 })
+    assert app.drill_solved[11]
     scene.invalidate()
-    let k2 = scene.step_with(app, mut shell, text, draw_desktop)
-    assert k2 is ui.engine.FrameKind.Rebuild { .. }
+    assert (scene.step_with(app, mut shell, text, draw_desktop)) is ui.engine.FrameKind.Rebuild { .. }
 
     let _ = step_desktop_pure(mut app, .SwitchSection { section: .Diagnostics })
     let _ = step_desktop_pure(mut app, .ApplyDiagPreset { tab: 3, target: "show ip bgp 1.1.1.1\nconfigure terminal" })
     assert !app.diag_allowed
     scene.invalidate()
-    let k3 = scene.step_with(app, mut shell, text, draw_desktop)
-    assert k3 is ui.engine.FrameKind.Rebuild { .. }
+    assert (scene.step_with(app, mut shell, text, draw_desktop)) is ui.engine.FrameKind.Rebuild { .. }
 
-    let _ = step_desktop_pure(mut app, .SwitchSection { section: .Knowledge })
-    scene.invalidate()
-    let k4 = scene.step_with(app, mut shell, text, draw_desktop)
-    assert k4 is ui.engine.FrameKind.Rebuild { .. }
-
-    // Verify Back then Forward restores Knowledge view without losing forward history
-    let _ = step_desktop_pure(mut app, .NavBack)
-    assert app.section == .Diagnostics
-    let _ = step_desktop_pure(mut app, .NavForward)
-    assert app.section == .Knowledge
-
-    // Verify Light theme frame also builds cleanly
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .Bundles })
     let _ = step_desktop_pure(mut app, .ToggleTheme)
     assert !app.dark_mode
     scene.invalidate()
-    let k5 = scene.step_with(app, mut shell, text, draw_desktop)
-    assert k5 is ui.engine.FrameKind.Rebuild { .. }
-
-    // Verify interactive control click dispatch through Scene
-    if scene.control(ui.key("desktop_root").child("topbar").child("btn_side")) is .Some(pick) {
-        let was_open = app.hub.sidebar_open
-        scene.dispatch_pick_with(mut app, pick, draw_desktop, on_pure_wrapper)
-        assert app.hub.sidebar_open != was_open
-    }
+    assert (scene.step_with(app, mut shell, text, draw_desktop)) is ui.engine.FrameKind.Rebuild { .. }
 }

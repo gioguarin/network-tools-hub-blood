@@ -77,7 +77,7 @@ test "property: VLSM allocations never overlap, align to power-of-two boundaries
     }
 }
 
-test "all 8 interactive network admin practice drills grade choices and text answers consistently" {
+test "all 12 interactive CCNA and Security+ practice drills grade choices and text answers consistently" {
     for i in 0..PRACTICE_DRILL_COUNT {
         let d = get_practice_drill(i)
         assert d.choices.len() == 4
@@ -166,5 +166,35 @@ test "Obsidian folder export, Notion ZIP round-trip, fuzzy search, and zip-slip 
         let script_zip = zip.Archive.new()
         assert (try { script_zip.put("autorun.sh", b"#!/bin/sh\nid\n", .Deflated)? }).is_ok()
         assert (try { import_bundle_zip_bytes(dst_roots, "scriptpack", script_zip.to_bytes())? }).is_err()
+    }
+}
+
+test "built-in CCNA and Security+ study vault has 20 guides and zero broken internal Markdown links" {
+    provide { std.sys.Host } {
+        let docs_dir = if std.sys.Fs.exists("docs/INDEX.md") ?? false {
+            "docs"
+        } else if std.sys.Fs.exists("../docs/INDEX.md") ?? false {
+            "../docs"
+        } else {
+            return
+        }
+        let roots = VaultRoots { docs_base: docs_dir, vault_base: "$docs_dir/__nonexistent_vault__" }
+        let docs = list_knowledge_docs(roots)
+        assert docs.len() >= 20
+        let known: Set<str> = Set.new()
+        for d in docs {
+            known.insert(d.scoped_path.clone())
+        }
+        let checked_links: u64 = 0
+        for d in docs {
+            let body = read_knowledge_doc(roots, d.scoped_path)?
+            assert body.starts_with("---\n")
+            let links = extract_doc_internal_links(d.scoped_path, body)
+            for lk in links {
+                assert known.contains(lk.target_scoped)
+                checked_links += 1
+            }
+        }
+        assert checked_links >= 30
     }
 }

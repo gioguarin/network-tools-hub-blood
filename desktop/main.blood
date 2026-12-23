@@ -1,22 +1,41 @@
 namespace net_hub_desktop
 
+pub const MACOS_TRAFFIC_LIGHT_PAD_LEFT: f32 = 86.0
+pub const SIDEBAR_MIN_W: f32 = 180.0
+pub const SIDEBAR_MAX_W: f32 = 560.0
+pub const SIDEBAR_DEFAULT_W: f32 = 276.0
+
 @derive(Copy, Eq, Ord, Hash, Show)
 pub enum ActiveSection {
+    Knowledge
     Overview
     SubnetLab
     PracticeDrills
     Diagnostics
-    Knowledge
+    Bundles
 }
 
 @derive(Eq, Show)
+pub enum NavEntry {
+    Doc { pub scoped_path: str }
+    Section { pub section: ActiveSection }
+}
+
+@derive(Eq)
 pub enum DesktopMsg {
     SwitchSection { pub section: ActiveSection }
+    ActivityIconClick { pub section: ActiveSection }
     NavBack
     NavForward
     ToggleSidebar
+    ToggleSidebarVaultMode
+    ToggleTerminal
     ToggleTheme
     DismissBanner
+
+    // Resizable Split Sashes
+    DragSidebar { pub ev: ui.DragEvent }
+    DragTerminal { pub ev: ui.DragEvent }
 
     // Subnet & VLSM Lab
     SetIpInput { pub value: str }
@@ -27,7 +46,7 @@ pub enum DesktopMsg {
     RecalculateSubnet
     SaveSubnetToVault
 
-    // Practice Drills
+    // Practice Drills (12 CCNA + Security+ Scenarios)
     SelectDrill { pub index: u64 }
     PickDrillChoice { pub choice: u64 }
     ToggleDrillHint
@@ -42,17 +61,45 @@ pub enum DesktopMsg {
     RunLiveDiag
     SaveDiagToVault
 
-    // Knowledge Base & Portable Bundles
+    // Obsidian Knowledge Vault & Multiline Markdown Editor
     SetSearchQuery { pub value: str }
-    OpenDocIndex { pub index: u64 }
-    SetNewNoteTitle { pub value: str }
-    SetNewNoteBody { pub value: str }
-    SaveCustomNote
+    ToggleFolderGroup { pub group: str }
+    OpenDocScoped { pub scoped_path: str }
+    SetDocViewMode { pub mode: DocViewMode }
+    SetEditorTitle { pub value: str }
+    StartNewVaultNote
+    ForkDocToVault
+    SaveEditorNote
+    EditorFocus { pub focused: bool }
+    EditorClickLine { pub line: u64 }
+    EditorInsertText { pub text: str }
+    EditorNewline
+    EditorDelete { pub forward: bool }
+    EditorMoveHoriz { pub step: HorizStep }
+    EditorMoveVert { pub down: bool }
+    EditorUndoRedo { pub redo: bool }
+    EditorInsertSubnetSnippet
+
+    // Portable Bundles (Obsidian & Notion)
     SetExportFolderInput { pub value: str }
     SetExportZipInput { pub value: str }
     ExportObsidianFolder
     ExportNotionZip
     RefreshDocs
+
+    // VS Code Pop-Up Bottom Terminal
+    TermSelectTab { pub index: u64 }
+    TermNewTab
+    TermCloseActiveTab
+    TermSetInput { pub value: str }
+    TermSubmit
+    TermRunQuick { pub command: str }
+    TermHistoryPrev
+    TermHistoryNext
+    TermClear
+    TermKill
+    TermSaveToVault
+    PollTerminal
 }
 
 pub struct DesktopApp {
@@ -62,8 +109,24 @@ pub struct DesktopApp {
     pub status_banner: str
     pub status_ok: bool
 
+    // Navigation history across both individual notes and tool views
+    pub nav_stack: Vec<NavEntry>
+    pub nav_cursor: u64
+
+    // Resizable pane metrics
+    pub sidebar_w: f32
+    pub dragging_sidebar: bool
+    pub drag_origin_sidebar_w: f32
+    pub sidebar_pin_vault: bool
+
+    pub terminal_open: bool
+    pub terminal_h: f32
+    pub dragging_terminal: bool
+    pub drag_origin_terminal_h: f32
+
     // Paths
     pub roots: net_hub.VaultRoots
+    pub workspace_cwd: str
     pub export_folder_path: str
     pub export_zip_path: str
 
@@ -79,9 +142,9 @@ pub struct DesktopApp {
     pub vlsm_output: str
     pub last_subnet: Option<net_hub.SubnetInfo>
 
-    // Practice drills state
+    // Practice drills state (12 CCNA + Security+ drills)
     pub active_drill_idx: u64
-    pub drill_solved: [bool; 8]
+    pub drill_solved: [bool; 12]
     pub drill_show_hint: bool
     pub last_grade: Option<net_hub.PracticeGrade>
 
@@ -93,36 +156,81 @@ pub struct DesktopApp {
     pub diag_output: str
     pub diag_allowed: bool
 
-    // Knowledge base state
+    // Obsidian Knowledge Vault & Multiline Editor state
     pub search_query: str
+    pub collapsed_folders: Set<str>
     pub all_docs: Vec<net_hub.DocEntry>
     pub filtered_docs: Vec<net_hub.DocEntry>
     pub selected_doc_scoped: str
     pub selected_doc_title: str
     pub selected_doc_is_vault: bool
     pub selected_doc_content: str
-    pub new_note_title: str
-    pub new_note_body: str
+    pub doc_view_mode: DocViewMode
+    pub editor_title: str
+    pub editor_doc: ui.doc.Document
+    pub editor_caret: u64
+    pub editor_focused: bool
+    pub editor_dirty: bool
+
+    // Bottom Terminal Tabs
+    pub term_tabs: Vec<TermTab>
+    pub active_term_tab: u64
+    pub next_term_id: u64
+}
+
+priv fn clamp_f32(val: f32, lo: f32, hi: f32) -> f32 {
+    if !std.f32.is_finite(val) {
+        lo
+    } else if val < lo {
+        lo
+    } else if val > hi {
+        hi
+    } else {
+        val
+    }
 }
 
 priv fn section_to_hub_route(sec: ActiveSection) -> net_hub.HubRoute {
     match sec {
+        .Knowledge => .Doc { root: .Docs, slot: 0 },
         .Overview => .Home,
         .SubnetLab => .SubnetTool,
         .PracticeDrills => .Settings,
         .Diagnostics => .BgpTool,
-        .Knowledge => .Doc { root: .Docs, slot: 0 },
+        .Bundles => .Doc { root: .Vault, slot: 0 },
     }
 }
 
-priv fn hub_route_to_section(r: net_hub.HubRoute) -> ActiveSection {
-    match r {
-        .Home => .Overview,
-        .SubnetTool => .SubnetLab,
-        .BgpTool => .Diagnostics,
-        .Doc { .. } => .Knowledge,
-        .Settings => .PracticeDrills,
+priv fn push_nav_entry(mut app: DesktopApp, entry: NavEntry) {
+    if app.nav_cursor < app.nav_stack.len() && app.nav_stack[app.nav_cursor] == entry {
+        return
     }
+    let trimmed: Vec<NavEntry> = []
+    for i in 0..=app.nav_cursor {
+        if i < app.nav_stack.len() {
+            trimmed.push(app.nav_stack[i].clone())
+        }
+    }
+    trimmed.push(entry.clone())
+    if trimmed.len() > 64 {
+        let drop_from = trimmed.len() - 64
+        let capped: Vec<NavEntry> = []
+        for i in drop_from..trimmed.len() {
+            capped.push(trimmed[i].clone())
+        }
+        app.nav_stack = capped
+    } else {
+        app.nav_stack = trimmed
+    }
+    app.nav_cursor = app.nav_stack.len() - 1
+}
+
+pub fn can_nav_back(app: DesktopApp) -> bool {
+    app.nav_cursor > 0
+}
+
+pub fn can_nav_forward(app: DesktopApp) -> bool {
+    (app.nav_cursor + 1) < app.nav_stack.len()
 }
 
 priv fn parse_vlsm_demands(raw: str) -> Vec<net_hub.VlsmDemand> {
@@ -253,13 +361,28 @@ pub fn apply_search_filter(mut app: DesktopApp) {
 }
 
 pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zip: str) -> DesktopApp {
+    let init_md = "---\ntitle: \"Start Here - Network Tools Hub & Portable Study Workflow\"\ncategory: \"getting-started\"\ntags:\n  - ccna\n  - security-plus\n  - obsidian\n---\n\n# Start Here\n\nSelect any CCNA 200-301 or CompTIA Security+ SY0-701 guide in the Explorer tree."
+    let init_doc = ui.doc.Document.new(init_md.clone(), ui.doc.HistoryLimit { edits: 96, bytes: 1_048_576 })
+    let init_cwd = "."
+    let tab1 = TermTab.new(1, init_cwd)
     let app = DesktopApp {
-        hub: net_hub.HubState.new(32),
-        section: .Overview,
+        hub: net_hub.HubState.new(64),
+        section: .Knowledge,
         dark_mode: true,
         status_banner: "",
         status_ok: true,
+        nav_stack: [NavEntry.Doc { scoped_path: "docs/START_HERE.md" }],
+        nav_cursor: 0,
+        sidebar_w: SIDEBAR_DEFAULT_W,
+        dragging_sidebar: false,
+        drag_origin_sidebar_w: SIDEBAR_DEFAULT_W,
+        sidebar_pin_vault: false,
+        terminal_open: false,
+        terminal_h: TERM_DEFAULT_H,
+        dragging_terminal: false,
+        drag_origin_terminal_h: TERM_DEFAULT_H,
         roots: roots.clone(),
+        workspace_cwd: init_cwd,
         export_folder_path: export_dir.clone(),
         export_zip_path: export_zip.clone(),
         ip_input: "192.168.10.130",
@@ -273,7 +396,7 @@ pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zi
         vlsm_output: "",
         last_subnet: .None,
         active_drill_idx: 0,
-        drill_solved: [false, false, false, false, false, false, false, false],
+        drill_solved: [false; 12],
         drill_show_hint: false,
         last_grade: .None,
         diag_tab: 0,
@@ -283,40 +406,71 @@ pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zi
         diag_output: "Click 'Validate Command' or 'Run Bounded Diagnostic' to inspect live output here.",
         diag_allowed: true,
         search_query: "",
+        collapsed_folders: Set.new(),
         all_docs: [],
         filtered_docs: [],
         selected_doc_scoped: "docs/START_HERE.md",
         selected_doc_title: "Start Here - Network Tools Hub & Portable Study Workflow",
         selected_doc_is_vault: false,
-        selected_doc_content: "# Start Here\n\nSelect any curriculum guide or vault note in the sidebar.",
-        new_note_title: "BGP Peering Checklist",
-        new_note_body: "Verify RPKI ROA state, prefix limits, and MD5/TCP-AO session auth before turning up eBGP.",
+        selected_doc_content: init_md,
+        doc_view_mode: .Preview,
+        editor_title: "My Lab Notes",
+        editor_doc: move init_doc,
+        editor_caret: 0,
+        editor_focused: false,
+        editor_dirty: false,
+        term_tabs: [tab1],
+        active_term_tab: 0,
+        next_term_id: 2,
     }
     refresh_subnet_calculations(mut app)
     refresh_diag_preview(mut app)
     app
 }
 
-/// Pure state transitions (`needs {}`) so headless UI tests run deterministically with zero I/O.
+/// Pure state transitions (`needs {}`) so headless UI tests run deterministically with zero OS I/O.
 pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
     match msg {
         .SwitchSection { section } => {
             app.section = section
             app.hub = net_hub.step_hub(move app.hub.clone(), .Navigate { route: section_to_hub_route(section) })
+            let entry = if section is .Knowledge {
+                NavEntry.Doc { scoped_path: app.selected_doc_scoped.clone() }
+            } else {
+                NavEntry.Section { section }
+            }
+            push_nav_entry(mut app, entry)
             true
         }
-        .NavBack => {
-            app.hub = net_hub.step_hub(move app.hub.clone(), .GoBack)
-            app.section = hub_route_to_section(app.hub.current_route())
-            true
-        }
-        .NavForward => {
-            app.hub = net_hub.step_hub(move app.hub.clone(), .GoForward)
-            app.section = hub_route_to_section(app.hub.current_route())
+        .ActivityIconClick { section } => {
+            if app.section == section {
+                app.hub = net_hub.step_hub(move app.hub.clone(), .ToggleSidebar)
+            } else {
+                app.section = section
+                if !app.hub.sidebar_open {
+                    app.hub = net_hub.step_hub(move app.hub.clone(), .ToggleSidebar)
+                }
+                app.hub = net_hub.step_hub(move app.hub.clone(), .Navigate { route: section_to_hub_route(section) })
+                let entry = if section is .Knowledge {
+                    NavEntry.Doc { scoped_path: app.selected_doc_scoped.clone() }
+                } else {
+                    NavEntry.Section { section }
+                }
+                push_nav_entry(mut app, entry)
+            }
             true
         }
         .ToggleSidebar => {
             app.hub = net_hub.step_hub(move app.hub.clone(), .ToggleSidebar)
+            true
+        }
+        .ToggleSidebarVaultMode => {
+            app.sidebar_pin_vault = !app.sidebar_pin_vault
+            true
+        }
+        .ToggleTerminal => {
+            app.terminal_open = !app.terminal_open
+            app.hub = net_hub.step_hub(move app.hub.clone(), .ToggleTerminalPanel)
             true
         }
         .ToggleTheme => {
@@ -327,6 +481,46 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
         }
         .DismissBanner => {
             app.status_banner = ""
+            true
+        }
+        .DragSidebar { ev } => {
+            match ev.kind {
+                .Start => {
+                    app.dragging_sidebar = true
+                    app.drag_origin_sidebar_w = app.sidebar_w
+                }
+                .Move => {
+                    app.sidebar_w = clamp_f32(app.drag_origin_sidebar_w + ev.dx, SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+                }
+                .End => {
+                    app.sidebar_w = clamp_f32(app.drag_origin_sidebar_w + ev.dx, SIDEBAR_MIN_W, SIDEBAR_MAX_W)
+                    app.dragging_sidebar = false
+                }
+                .Cancel => {
+                    app.sidebar_w = app.drag_origin_sidebar_w
+                    app.dragging_sidebar = false
+                }
+            }
+            true
+        }
+        .DragTerminal { ev } => {
+            match ev.kind {
+                .Start => {
+                    app.dragging_terminal = true
+                    app.drag_origin_terminal_h = app.terminal_h
+                }
+                .Move => {
+                    app.terminal_h = clamp_f32(app.drag_origin_terminal_h - ev.dy, TERM_MIN_H, TERM_MAX_H)
+                }
+                .End => {
+                    app.terminal_h = clamp_f32(app.drag_origin_terminal_h - ev.dy, TERM_MIN_H, TERM_MAX_H)
+                    app.dragging_terminal = false
+                }
+                .Cancel => {
+                    app.terminal_h = app.drag_origin_terminal_h
+                    app.dragging_terminal = false
+                }
+            }
             true
         }
         .SetIpInput { value } => {
@@ -368,7 +562,7 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
         }
         .PickDrillChoice { choice } => {
             let grade = net_hub.grade_practice_choice(app.active_drill_idx, choice)
-            if grade.correct && app.active_drill_idx < 8 {
+            if grade.correct && app.active_drill_idx < 12 {
                 app.drill_solved[app.active_drill_idx] = true
             }
             app.last_grade = .Some(grade)
@@ -418,12 +612,118 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
             apply_search_filter(mut app)
             true
         }
-        .SetNewNoteTitle { value } => {
-            app.new_note_title = value
+        .ToggleFolderGroup { group } => {
+            if app.collapsed_folders.contains(group) {
+                app.collapsed_folders.remove(group)
+            } else {
+                app.collapsed_folders.insert(group)
+            }
             true
         }
-        .SetNewNoteBody { value } => {
-            app.new_note_body = value
+        .SetDocViewMode { mode } => {
+            app.doc_view_mode = mode
+            if !(mode is .Preview) {
+                app.editor_focused = true
+            }
+            true
+        }
+        .SetEditorTitle { value } => {
+            app.editor_title = value.clone()
+            app.selected_doc_title = value
+            app.editor_dirty = true
+            true
+        }
+        .StartNewVaultNote => {
+            app.section = .Knowledge
+            let title = "CCNA & Security+ Lab Note"
+            let slug = net_hub.slugify_note_name(title)
+            let scoped = "vault/notes/$slug.md"
+            let template = net_hub.render_portable_note(
+                net_hub.NoteMeta {
+                    title: title.clone(),
+                    category: "study-notes",
+                    tags: ["ccna", "security-plus", "lab"],
+                },
+                "## Objective\n\n- Document topology, subnet boundaries, and verification output.\n\n## Verification Commands\n\n```text\nshow ip route\ndig +noall +answer route-server.he.net A\n```\n\nRelated: [Curriculum Index](../../curriculum/INDEX.md)",
+            )
+            app.selected_doc_scoped = scoped.clone()
+            app.selected_doc_title = title.clone()
+            app.selected_doc_is_vault = true
+            app.selected_doc_content = template.clone()
+            app.editor_title = title
+            editor_set_text(mut app, template)
+            app.doc_view_mode = .Split
+            app.editor_focused = true
+            app.editor_dirty = true
+            push_nav_entry(mut app, NavEntry.Doc { scoped_path: scoped.clone() })
+            true
+        }
+        .ForkDocToVault => {
+            let fork_title = "${app.selected_doc_title} (My Notes)"
+            let slug = net_hub.slugify_note_name(fork_title)
+            let scoped = "vault/notes/$slug.md"
+            let body = app.selected_doc_content.clone()
+            app.selected_doc_scoped = scoped.clone()
+            app.selected_doc_title = fork_title.clone()
+            app.selected_doc_is_vault = true
+            app.selected_doc_content = body.clone()
+            app.editor_title = fork_title
+            editor_set_text(mut app, body)
+            app.doc_view_mode = .Split
+            app.editor_focused = true
+            app.editor_dirty = true
+            push_nav_entry(mut app, NavEntry.Doc { scoped_path: scoped.clone() })
+            true
+        }
+        .EditorFocus { focused } => {
+            app.editor_focused = focused
+            true
+        }
+        .EditorClickLine { line } => {
+            editor_jump_to_line_end(mut app, line)
+            true
+        }
+        .EditorInsertText { text } => {
+            if app.selected_doc_is_vault {
+                editor_insert_at_caret(mut app, text)
+            }
+            true
+        }
+        .EditorNewline => {
+            if app.selected_doc_is_vault {
+                editor_newline_auto_indent(mut app)
+            }
+            true
+        }
+        .EditorDelete { forward } => {
+            if app.selected_doc_is_vault {
+                editor_backspace(mut app, forward)
+            }
+            true
+        }
+        .EditorMoveHoriz { step } => {
+            editor_move_horiz(mut app, step)
+            true
+        }
+        .EditorMoveVert { down } => {
+            editor_move_vert(mut app, down)
+            true
+        }
+        .EditorUndoRedo { redo } => {
+            if app.selected_doc_is_vault {
+                editor_undo_redo(mut app, redo)
+            }
+            true
+        }
+        .EditorInsertSubnetSnippet => {
+            if app.selected_doc_is_vault {
+                let snippet = if app.last_subnet is .Some(info) {
+                    "\n\n### Subnet Snapshot (`${info.ip_address}/${info.cidr}`)\n- Network: `${info.network_address}/${info.cidr}` (Mask `${info.subnet_mask}`)\n- Usable Range: `${info.first_host} - ${info.last_host}` (`${info.usable_hosts}` hosts)\n- Broadcast: `${info.broadcast_address}`\n"
+                } else {
+                    "\n\n### Subnet Lab Block\n- Prefix: `192.168.10.128/26` (`62` usable hosts)\n"
+                }
+                editor_insert_at_caret(mut app, snippet)
+            }
             true
         }
         .SetExportFolderInput { value } => {
@@ -434,40 +734,190 @@ pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
             app.export_zip_path = value
             true
         }
+        .TermSelectTab { index } => {
+            if index < app.term_tabs.len() {
+                app.active_term_tab = index
+            }
+            true
+        }
+        .TermNewTab => {
+            let tid = app.next_term_id
+            app.next_term_id += 1
+            app.term_tabs.push(TermTab.new(tid, app.workspace_cwd.clone()))
+            app.active_term_tab = app.term_tabs.len() - 1
+            app.terminal_open = true
+            true
+        }
+        .TermCloseActiveTab => {
+            if app.term_tabs.len() > 1 {
+                let kept: Vec<TermTab> = []
+                for i in 0..app.term_tabs.len() {
+                    if i != app.active_term_tab {
+                        kept.push(app.term_tabs[i].clone())
+                    }
+                }
+                app.term_tabs = kept
+                if app.active_term_tab >= app.term_tabs.len() {
+                    app.active_term_tab = app.term_tabs.len() - 1
+                }
+            }
+            true
+        }
+        .TermSetInput { value } => {
+            if app.active_term_tab < app.term_tabs.len() {
+                app.term_tabs[app.active_term_tab].input = value
+            }
+            true
+        }
+        .TermHistoryPrev => {
+            if app.active_term_tab < app.term_tabs.len() {
+                term_step_history(mut app.term_tabs[app.active_term_tab], true)
+            }
+            true
+        }
+        .TermHistoryNext => {
+            if app.active_term_tab < app.term_tabs.len() {
+                term_step_history(mut app.term_tabs[app.active_term_tab], false)
+            }
+            true
+        }
+        .TermClear => {
+            if app.active_term_tab < app.term_tabs.len() {
+                app.term_tabs[app.active_term_tab].scrollback.clear()
+            }
+            true
+        }
         _ => false,
     }
 }
 
+priv fn load_doc_into_viewer(mut app: DesktopApp, scoped: str, record_history: bool) needs { std.sys.Fs } {
+    if (try { net_hub.read_knowledge_doc(app.roots, scoped)? }) is .Ok(text) {
+        let fallback = scoped.clone()
+        let title = net_hub.extract_markdown_title(text, fallback)
+        let is_vault = scoped.starts_with("vault/")
+        app.section = .Knowledge
+        app.selected_doc_scoped = scoped.clone()
+        app.selected_doc_title = title.clone()
+        app.selected_doc_is_vault = is_vault
+        app.selected_doc_content = text.clone()
+        app.editor_title = title
+        editor_set_text(mut app, text)
+        app.editor_dirty = false
+        if !is_vault {
+            app.doc_view_mode = .Preview
+            app.editor_focused = false
+        }
+        if record_history {
+            app.hub = net_hub.step_hub(
+                move app.hub.clone(),
+                .Navigate { route: .Doc { root: if is_vault { .Vault } else { .Docs }, slot: 0 } },
+            )
+            push_nav_entry(mut app, NavEntry.Doc { scoped_path: scoped.clone() })
+        }
+    }
+}
+
+priv fn apply_nav_entry(mut app: DesktopApp, entry: NavEntry) needs { std.sys.Fs } {
+    match entry {
+        .Doc { scoped_path } => {
+            if (try { net_hub.read_knowledge_doc(app.roots, scoped_path)? }) is .Ok(_) {
+                load_doc_into_viewer(mut app, scoped_path, false)
+            } else {
+                app.section = .Knowledge
+                app.selected_doc_scoped = scoped_path.clone()
+            }
+        }
+        .Section { section } => {
+            app.section = section
+        }
+    }
+}
+
 priv fn reload_docs_from_disk(mut app: DesktopApp) needs { std.sys.Fs } {
-    app.all_docs = net_hub.list_knowledge_docs(app.roots.clone())
+    app.all_docs = net_hub.list_knowledge_docs(app.roots)
     apply_search_filter(mut app)
-    if (try { net_hub.read_knowledge_doc(app.roots.clone(), app.selected_doc_scoped)? }) is .Ok(content) {
-        app.selected_doc_content = content
+    if (try { net_hub.read_knowledge_doc(app.roots, app.selected_doc_scoped)? }) is .Ok(content) {
+        app.selected_doc_content = content.clone()
+        if !app.editor_dirty {
+            editor_set_text(mut app, content)
+        }
     } else if !app.all_docs.is_empty() {
         let first = app.all_docs[0].clone()
-        app.selected_doc_scoped = first.scoped_path.clone()
-        app.selected_doc_title = first.title
-        app.selected_doc_is_vault = first.root is .Vault
-        app.selected_doc_content = net_hub.read_knowledge_doc(app.roots.clone(), first.scoped_path) ?? ""
+        load_doc_into_viewer(mut app, first.scoped_path, false)
     }
 }
 
 priv fn handle_desktop_msg(
     mut app: DesktopApp,
+    mut procs: ShellProcPool,
     move msg: DesktopMsg,
     move cmds: ui.Cmds<DesktopMsg>,
-) -> ui.Cmds<DesktopMsg> needs { std.sys.Fs, std.sys.Process } {
+) -> ui.Cmds<DesktopMsg> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if step_desktop_pure(mut app, msg.clone()) {
         return cmds
     }
     match msg {
+        .NavBack => {
+            app.hub = net_hub.step_hub(move app.hub.clone(), .GoBack)
+            if app.nav_cursor > 0 {
+                app.nav_cursor -= 1
+                let target = app.nav_stack[app.nav_cursor].clone()
+                apply_nav_entry(mut app, target)
+            }
+        }
+        .NavForward => {
+            app.hub = net_hub.step_hub(move app.hub.clone(), .GoForward)
+            if (app.nav_cursor + 1) < app.nav_stack.len() {
+                app.nav_cursor += 1
+                let target = app.nav_stack[app.nav_cursor].clone()
+                apply_nav_entry(mut app, target)
+            }
+        }
+        .OpenDocScoped { scoped_path } => {
+            load_doc_into_viewer(mut app, scoped_path, true)
+        }
+        .SaveEditorNote => {
+            let slug = net_hub.slugify_note_name(app.editor_title)
+            let scoped = if app.selected_doc_is_vault && app.selected_doc_scoped.starts_with("vault/") {
+                app.selected_doc_scoped.clone()
+            } else {
+                "vault/notes/$slug.md"
+            }
+            let raw_md = app.editor_doc.to_str()
+            let final_md = if raw_md.trim().starts_with("---") {
+                raw_md
+            } else {
+                net_hub.render_portable_note(
+                    net_hub.NoteMeta {
+                        title: app.editor_title.clone(),
+                        category: "study-notes",
+                        tags: ["ccna", "security-plus", "personal-note"],
+                    },
+                    raw_md,
+                )
+            }
+            match try { net_hub.save_knowledge_doc(app.roots, scoped, final_md)? } {
+                .Ok(doc) => {
+                    app.editor_dirty = false
+                    reload_docs_from_disk(mut app)
+                    load_doc_into_viewer(mut app, doc.scoped_path, true)
+                    app.status_ok = true
+                    app.status_banner = "Saved Markdown note: ${doc.scoped_path}"
+                }
+                .Err(err) => {
+                    app.status_ok = false
+                    app.status_banner = "Could not save note: ${std.text.show(err)}"
+                }
+            }
+        }
         .SaveSubnetToVault => {
             if app.last_subnet is .Some(info) {
                 match try { net_hub.save_subnet_lab_note(app.roots.clone(), info)? } {
                     .Ok(doc) => {
                         reload_docs_from_disk(mut app)
                         app.status_ok = true
-                        app.status_banner = "Saved portable lab note: ${doc.scoped_path}"
+                        app.status_banner = "Saved portable subnet lab note: ${doc.scoped_path}"
                     }
                     .Err(err) => {
                         app.status_ok = false
@@ -544,44 +994,6 @@ priv fn handle_desktop_msg(
                 }
             }
         }
-        .OpenDocIndex { index } => {
-            if index < app.filtered_docs.len() {
-                let picked = app.filtered_docs[index].clone()
-                if (try { net_hub.read_knowledge_doc(app.roots, picked.scoped_path)? }) is .Ok(text) {
-                    app.selected_doc_scoped = picked.scoped_path
-                    app.selected_doc_title = picked.title
-                    app.selected_doc_is_vault = picked.root is .Vault
-                    app.selected_doc_content = text
-                }
-            }
-        }
-        .SaveCustomNote => {
-            let slug = net_hub.slugify_note_name(app.new_note_title)
-            let scoped = "vault/notes/$slug.md"
-            let md = net_hub.render_portable_note(
-                net_hub.NoteMeta {
-                    title: app.new_note_title.clone(),
-                    category: "study-notes",
-                    tags: ["networking", "personal-note"],
-                },
-                app.new_note_body.clone(),
-            )
-            match try { net_hub.save_knowledge_doc(app.roots.clone(), scoped, md)? } {
-                .Ok(doc) => {
-                    reload_docs_from_disk(mut app)
-                    app.selected_doc_scoped = doc.scoped_path.clone()
-                    app.selected_doc_title = app.new_note_title.clone()
-                    app.selected_doc_is_vault = true
-                    app.selected_doc_content = md
-                    app.status_ok = true
-                    app.status_banner = "Saved portable Markdown note: ${doc.scoped_path}"
-                }
-                .Err(err) => {
-                    app.status_ok = false
-                    app.status_banner = "Could not save note: ${std.text.show(err)}"
-                }
-            }
-        }
         .ExportObsidianFolder => {
             match try { net_hub.export_bundle_folder(app.roots.clone(), app.export_folder_path)? } {
                 .Ok(stats) => {
@@ -611,6 +1023,56 @@ priv fn handle_desktop_msg(
             app.status_ok = true
             app.status_banner = "Reloaded ${app.all_docs.len()} Markdown documents from docs/ and vault/."
         }
+        .TermSubmit => {
+            app.terminal_open = true
+            if submit_terminal_command(mut app, mut procs, .None) {
+                cmds.after(std.time.Duration { ns: 25_000_000 }, .PollTerminal)
+            }
+        }
+        .TermRunQuick { command } => {
+            app.terminal_open = true
+            if submit_terminal_command(mut app, mut procs, .Some(command)) {
+                cmds.after(std.time.Duration { ns: 25_000_000 }, .PollTerminal)
+            }
+        }
+        .TermKill => {
+            kill_active_terminal_child(mut app, mut procs)
+        }
+        .PollTerminal => {
+            if poll_terminal_child(mut app, mut procs) {
+                cmds.after(std.time.Duration { ns: 30_000_000 }, .PollTerminal)
+            }
+        }
+        .TermSaveToVault => {
+            if app.active_term_tab < app.term_tabs.len() {
+                let tab = app.term_tabs[app.active_term_tab]
+                let transcript = ""
+                for item in tab.scrollback {
+                    transcript.push("${item.text}\n")
+                }
+                let slug = net_hub.slugify_note_name("terminal-session-${tab.id}")
+                let scoped = "vault/terminal/$slug.md"
+                let md = net_hub.render_portable_note(
+                    net_hub.NoteMeta {
+                        title: "Terminal Session Capture (${tab.title})",
+                        category: "terminal-lab",
+                        tags: ["terminal", "cli", "lab"],
+                    },
+                    "Working directory: `${tab.cwd}`\n\n```text\n$transcript```",
+                )
+                match try { net_hub.save_knowledge_doc(app.roots.clone(), scoped, md)? } {
+                    .Ok(doc) => {
+                        reload_docs_from_disk(mut app)
+                        app.status_ok = true
+                        app.status_banner = "Saved terminal session transcript: ${doc.scoped_path}"
+                    }
+                    .Err(err) => {
+                        app.status_ok = false
+                        app.status_banner = "Could not save transcript: ${std.text.show(err)}"
+                    }
+                }
+            }
+        }
         _ => {}
     }
     cmds
@@ -628,78 +1090,79 @@ priv fn solved_drill_count(s: DesktopApp) -> u64 {
     n
 }
 
-priv fn section_label(sec: ActiveSection) -> str {
-    match sec {
-        .Overview => "Overview & Learning Path",
-        .SubnetLab => "Subnet & VLSM Lab",
-        .PracticeDrills => "Interactive Practice Drills",
-        .Diagnostics => "Safe Diagnostics & Looking Glass",
-        .Knowledge => "Knowledge Base & Portable Bundles",
+priv fn count_vault_notes(s: DesktopApp) -> u64 {
+    let n: u64 = 0
+    for d in s.all_docs {
+        if d.root is .Vault {
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn active_breadcrumb(s: DesktopApp) -> str {
+    match s.section {
+        .Knowledge => s.selected_doc_scoped.replace("/", " / "),
+        .Overview => "Study Blueprints / CCNA 200-301 & CompTIA Security+ SY0-701",
+        .SubnetLab => "Network Tools / Subnet, Binary & VLSM Planner",
+        .PracticeDrills => "Practice Drills / Scenario #${s.active_drill_idx + 1} of ${net_hub.PRACTICE_DRILL_COUNT}",
+        .Diagnostics => "Network Tools / Safe Diagnostics & AS6939 BGP Looking Glass",
+        .Bundles => "Portable Vault / Obsidian Folder & Notion .zip Export",
     }
 }
 
-priv fn draw_nav_item(
+// ============================================================================
+// Context Sidebar for Specialized Network Tools (with 1-click Vault Tree Pin)
+// ============================================================================
+
+priv fn draw_tool_context_sidebar(
+    s: DesktopApp,
     mut v: ui.View<DesktopMsg>,
-    key: str,
-    label: str,
-    active: bool,
-    t: ui.Theme,
-    msg: DesktopMsg,
+    p: WorkbenchPalette,
+    kth: ui.tokens.Theme,
 ) {
-    let bg_col = if active { t.accent.with_alpha(0.18) } else { ui.Color.clear() }
-    let border_col = if active { t.accent } else { ui.Color.clear() }
-    let txt_col = if active { t.text } else { t.muted }
-    let row_st = v.style(ui.Style {
-        pad: ui.Insets.xy(12.0, 9.0),
-        radius: 8.0,
-        bg: .Some(bg_col),
-        hover_bg: .Some(t.surface),
-        border_w: if active { 1.0 } else { 0.0 },
-        border: .Some(border_col),
-    })
-    let lbl_st = v.style(ui.Style {
-        color: .Some(txt_col),
-        font: ui.Font.sized(13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }),
-    })
-    v.row(key, ui.Box { style: row_st, align: .Center }) { mut v =>
-        v.on_click(msg.clone())
-        v.text("lbl", label, lbl_st)
+    if s.sidebar_pin_vault || s.section is .Knowledge | .Overview | .Bundles {
+        draw_obsidian_explorer_sidebar(s, mut v, p, kth)
+        return
     }
-}
 
-priv fn draw_sidebar_panel(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
-    let side_st = v.style(ui.Style {
-        pad: ui.Insets.all(14.0),
-        bg: .Some(t.surface),
+    let side_st = v.style(ui.Style { bg: .Some(p.sidebar_bg) })
+    let top_hdr_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 8.0),
+        bg: .Some(p.header_bg),
         border_w: 1.0,
-        border: .Some(t.border),
+        border: .Some(p.border),
     })
-    let hdr_st = v.style(ui.Style {
-        color: .Some(t.muted),
-        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD),
-    })
-    let item_txt = v.style(ui.Style {
-        color: .Some(t.text),
-        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
-    })
-    let sub_txt = v.style(ui.Style {
-        color: .Some(t.muted),
-        font: ui.Font.sized(11.0, ui.FACE_MONO),
-    })
+    let hdr_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_BOLD) })
+    let item_txt = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.2, ui.FACE_REGULAR) })
+    let sub_txt = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_MONO) })
     let card_item = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 8.0),
-        radius: 7.0,
-        bg: .Some(t.bg),
-        hover_bg: .Some(t.accent.with_alpha(0.14)),
+        pad: ui.Insets.xy(10.0, 7.0),
+        radius: 6.0,
+        bg: .Some(p.card_bg),
+        hover_bg: .Some(p.hover_bg),
         border_w: 1.0,
-        border: .Some(t.border),
+        border: .Some(p.border),
     })
+    let sm_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 4.0 }
+    let list_pad = v.style(ui.Style { pad: ui.Insets.all(10.0) })
 
-    v.col("context_sidebar", ui.Box { w: .Fixed(264.0), h: .Fill, gap: 10.0, style: side_st }) { mut v =>
+    v.col("side_panel", ui.Box { w: .Fixed(s.sidebar_w), h: .Fill, style: side_st }) { mut v =>
+        v.row("tool_side_hdr", ui.Box { w: .Fill, align: .Center, gap: 6.0, style: top_hdr_st }) { mut v =>
+            let title = match s.section {
+                .SubnetLab => "SUBNET PRESETS",
+                .PracticeDrills => "DRILL SCENARIOS (12)",
+                .Diagnostics => "DIAGNOSTIC PRESETS",
+                _ => "EXPLORER",
+            }
+            v.text("h", title, hdr_st)
+            v.space()
+            ui.kit.button(mut v, "pin_vlt", "Show Notes", sm_btn, kth, .ToggleSidebarVaultMode)
+        }
+
         match s.section {
             .SubnetLab => {
-                v.text("shdr", "QUICK SUBNET PRESETS", hdr_st)
-                v.scroll("preset_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                v.scroll("preset_scroll", ui.Box { w: .Fill, h: .Fill, gap: 7.0, style: list_pad }) { mut v =>
                     let presets: [(str, str, str, str); 6] = [
                         ("Standard /24 User VLAN", "192.168.1.45", "/24", "192.168.1.0/24"),
                         ("Campus Voice /26 Block", "192.168.10.130", "/26", "192.168.10.128/26"),
@@ -709,39 +1172,37 @@ priv fn draw_sidebar_panel(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
                         ("Router Loopback /32", "10.255.255.1", "/32", "10.255.255.1/32"),
                     ]
                     for i in 0..6u64 {
-                        let p = presets[i]
-                        let p_lbl = p.0.clone()
-                        let p_ip = p.1.clone()
-                        let p_mask = p.2.clone()
-                        let p_chk = p.3.clone()
-                        let p_sub = "$p_ip $p_mask"
+                        let pr = presets[i]
+                        let p_lbl = pr.0.clone()
+                        let p_ip = pr.1.clone()
+                        let p_mask = pr.2.clone()
+                        let p_chk = pr.3.clone()
                         v.col("pre_$i", ui.Box { gap: 3.0, style: card_item }) { mut v =>
-                            v.on_click(.ApplySubnetPreset { ip: p_ip, mask: p_mask, check_cidr: p_chk })
+                            v.on_click(.ApplySubnetPreset { ip: p_ip.clone(), mask: p_mask.clone(), check_cidr: p_chk })
                             v.text("t", p_lbl, item_txt)
-                            v.text("s", p_sub, sub_txt)
+                            v.text("s", "$p_ip $p_mask", sub_txt)
                         }
                     }
                 }
             }
             .PracticeDrills => {
-                v.text("dhdr", "PRACTICE SCENARIOS (8)", hdr_st)
-                v.scroll("drill_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                v.scroll("drill_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: list_pad }) { mut v =>
                     for i in 0..net_hub.PRACTICE_DRILL_COUNT {
                         let d = net_hub.get_practice_drill(i)
                         let active = s.active_drill_idx == i
-                        let done = s.drill_solved[i]
+                        let done = i < 12 && s.drill_solved[i]
                         let row_style = if active {
                             v.style(ui.Style {
-                                pad: ui.Insets.xy(10.0, 8.0),
-                                radius: 7.0,
-                                bg: .Some(t.accent.with_alpha(0.16)),
+                                pad: ui.Insets.xy(10.0, 7.0),
+                                radius: 6.0,
+                                bg: .Some(p.selection_bg),
                                 border_w: 1.0,
-                                border: .Some(t.accent),
+                                border: .Some(p.accent),
                             })
                         } else {
                             card_item
                         }
-                        v.col("dr_nav_$i", ui.Box { gap: 4.0, style: row_style }) { mut v =>
+                        v.col("dr_nav_$i", ui.Box { gap: 3.0, style: row_style }) { mut v =>
                             v.on_click(.SelectDrill { index: i })
                             v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                                 v.text("num", "#${i + 1} ${d.track}", sub_txt)
@@ -755,9 +1216,8 @@ priv fn draw_sidebar_panel(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
                     }
                 }
             }
-            .Diagnostics => {
-                v.text("ghdr", "SAFE DIAGNOSTIC PRESETS", hdr_st)
-                v.scroll("diag_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            _ => {
+                v.scroll("diag_scroll", ui.Box { w: .Fill, h: .Fill, gap: 7.0, style: list_pad }) { mut v =>
                     let items: [(str, u64, str); 6] = [
                         ("DNS A: route-server.he.net", 0, "route-server.he.net"),
                         ("Ping: 1.1.1.1 (3 packets)", 1, "1.1.1.1"),
@@ -780,152 +1240,121 @@ priv fn draw_sidebar_panel(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
                     }
                 }
             }
-            .Overview | .Knowledge => {
-                v.text("khdr", "KNOWLEDGE EXPLORER (FUZZY)", hdr_st)
-                v.field(
-                    "kb_search",
-                    "Filter guides & vault (e.g. bgp, vlsm, 3021)",
-                    s.search_query,
-                    ui.FieldSpec { h: .Fixed(32.0) },
-                    { move q => DesktopMsg.SetSearchQuery { value: move q } },
-                )
-                v.scroll("kb_tree", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
-                    if s.filtered_docs.is_empty() {
-                        v.text("empty_kb", "No matching Markdown guides.", sub_txt)
-                    }
-                    for i in 0..s.filtered_docs.len() {
-                        let doc = s.filtered_docs[i]
-                        let is_sel = doc.scoped_path == s.selected_doc_scoped
-                        let st_box = if is_sel {
-                            v.style(ui.Style {
-                                pad: ui.Insets.xy(10.0, 8.0),
-                                radius: 7.0,
-                                bg: .Some(t.accent.with_alpha(0.16)),
-                                border_w: 1.0,
-                                border: .Some(t.accent),
-                            })
-                        } else {
-                            card_item
-                        }
-                        v.col("doc_row_$i", ui.Box { gap: 3.0, style: st_box }) { mut v =>
-                            v.on_click(.OpenDocIndex { index: i })
-                            v.row("meta", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                                let tag_lbl = if doc.root is .Vault { "MY VAULT" } else { "CURRICULUM" }
-                                let tone: ui.kit.BadgeTone = if doc.root is .Vault { .Accent } else { .Neutral }
-                                ui.kit.badge(mut v, "tag", tag_lbl, tone, kth)
-                            }
-                            v.text("dt", doc.title, item_txt)
-                            v.text("dp", doc.scoped_path, sub_txt)
-                        }
-                    }
-                }
-            }
         }
     }
 }
 
-priv fn draw_overview_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
-    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(22.0, ui.FACE_BOLD) })
-    let body = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.5, ui.FACE_REGULAR) })
-    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) })
-    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
-    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+// ============================================================================
+// Tool & Blueprint Canvases
+// ============================================================================
 
-    v.text("hero_title", "Network Administration & Diagnostics Workbench", h1)
+priv fn draw_overview_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: WorkbenchPalette, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(22.0, ui.FACE_BOLD) })
+    let body = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(13.2, ui.FACE_REGULAR) })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 6.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 6.0 }
+
+    v.text("hero_title", "CCNA 200-301 & CompTIA Security+ (SY0-701) Workbench", h1)
     v.text(
         "hero_sub",
-        "Native Apple Silicon Blood v0.0.19 desktop environment with zero Electron overhead, capability-isolated tools, and 100% portable Markdown study bundles for Obsidian and Notion.",
+        "Obsidian-style portable Markdown vault paired with interactive subnet/VLSM calculators, 12 exam troubleshooting drills, bounded BGP/DNS diagnostics, and a pop-up bottom shell.",
         body,
     )
 
-    v.row("quick_actions_row1", ui.Box { gap: 14.0 }) { mut v =>
-        v.col("qa_subnet", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+    v.row("bp_row", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("bp_ccna", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            ui.kit.card_titled(
+                mut v,
+                "card_ccna",
+                "Cisco CCNA (200-301 v1.1) Blueprint",
+                "IPv4/VLSM, IPv6 SLAAC/NDP, Rapid PVST+, LACP, OSPFv2, HSRP/VRRP, NAT/PAT, Wireless WPA3/CAPWAP, and RESTCONF/Ansible.",
+                .Elevated,
+                kth,
+            ) { mut v =>
+                ui.kit.button(
+                    mut v,
+                    "open_ccna_bp",
+                    "Open CCNA 200-301 Blueprint",
+                    primary_btn,
+                    kth,
+                    .OpenDocScoped { scoped_path: "docs/ccna/00-ccna-200-301-exam-blueprint.md" },
+                )
+            }
+        }
+        v.col("bp_sec", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            ui.kit.card_titled(
+                mut v,
+                "card_sec",
+                "CompTIA Security+ (SY0-701) Blueprint",
+                "AEAD Crypto, PKI/OCSP Stapling, TLS 1.3, RADIUS vs TACACS+, SAML/OIDC, Zero Trust, IPsec/WireGuard, MITRE ATT&CK, SIEM & IR.",
+                .Elevated,
+                kth,
+            ) { mut v =>
+                ui.kit.button(
+                    mut v,
+                    "open_sec_bp",
+                    "Open Security+ SY0-701 Blueprint",
+                    primary_btn,
+                    kth,
+                    .OpenDocScoped { scoped_path: "docs/security/00-security-plus-sy0-701-blueprint.md" },
+                )
+            }
+        }
+    }
+
+    v.row("tools_row", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("qa_sub", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             ui.kit.card_titled(
                 mut v,
                 "card_sub",
-                "1. Subnet & VLSM Lab",
-                "RFC 3021 /31, aligned binary bit boundaries, CIDR checker, and non-overlapping VLSM planner.",
-                .Elevated,
+                "Subnet, Binary & VLSM Lab",
+                "RFC 3021 /31, NNNN|HHHH bit boundaries, CIDR checker, and largest-first VLSM VLAN planner.",
+                .Outlined,
                 kth,
             ) { mut v =>
-                ui.kit.button(mut v, "go_sub", "Open Subnet & VLSM Lab", primary_btn, kth, .SwitchSection { section: .SubnetLab })
+                ui.kit.button(mut v, "go_sub", "Launch Subnet & VLSM Lab", sec_btn, kth, .SwitchSection { section: .SubnetLab })
             }
         }
-        v.col("qa_drills", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        v.col("qa_drl", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             ui.kit.card_titled(
                 mut v,
                 "card_drl",
-                "2. Interactive Practice Drills",
-                "8 hands-on troubleshooting labs: magic-number subnetting, VLAN gateway mismatches, LPM traps, and BGP.",
-                .Elevated,
+                "12 CCNA & Security+ Drills",
+                "Interactive grading + worked binary/protocol derivations (${solved_drill_count(s)} / 12 mastered).",
+                .Outlined,
                 kth,
             ) { mut v =>
-                ui.kit.button(mut v, "go_drl", "Start Practice Drills (${solved_drill_count(s)}/8)", primary_btn, kth, .SwitchSection { section: .PracticeDrills })
+                ui.kit.button(mut v, "go_drl", "Practice Drills (${solved_drill_count(s)}/12)", sec_btn, kth, .SwitchSection { section: .PracticeDrills })
             }
         }
-    }
-
-    v.row("quick_actions_row2", ui.Box { gap: 14.0 }) { mut v =>
-        v.col("qa_diag", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        v.col("qa_trm", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             ui.kit.card_titled(
                 mut v,
-                "card_dg",
-                "3. Safe Diagnostics & Looking Glass",
-                "Zero-shell argv DNS/Ping/Traceroute runner + AS6939 BGP route-server query & URI scheme guard.",
-                .Elevated,
+                "card_trm",
+                "VS Code Bottom Terminal",
+                "Pop up the resizable bottom shell (`Cmd+J` / `Cmd+T`) to run live `dig`, `ping`, `netstat`, and `arp` commands.",
+                .Outlined,
                 kth,
             ) { mut v =>
-                ui.kit.button(mut v, "go_dg", "Open Diagnostics & BGP", sec_btn, kth, .SwitchSection { section: .Diagnostics })
-            }
-        }
-        v.col("qa_kb", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            ui.kit.card_titled(
-                mut v,
-                "card_kb",
-                "4. Portable Knowledge Bundles",
-                "Read the 10-guide curriculum, save lab notes into vault/, and export straight to Obsidian or Notion.",
-                .Elevated,
-                kth,
-            ) { mut v =>
-                ui.kit.button(mut v, "go_kb", "Browse Curriculum & Export", sec_btn, kth, .SwitchSection { section: .Knowledge })
-            }
-        }
-    }
-
-    ui.kit.card_titled(
-        mut v,
-        "card_paths",
-        "Portable Markdown Storage & Bundle Paths",
-        "Every note is standard UTF-8 Markdown with YAML frontmatter and relative links - zero vendor lock-in.",
-        .Outlined,
-        kth,
-    ) { mut v =>
-        v.col("p_rows", ui.Box { gap: 6.0 }) { mut v =>
-            v.text("p1", "Curriculum (Read-Only) : ${s.roots.docs_base}", mono)
-            v.text("p2", "Personal Lab Vault     : ${s.roots.vault_base}", mono)
-            v.text("p3", "Obsidian Folder Target : ${s.export_folder_path}", mono)
-            v.text("p4", "Notion .zip Target     : ${s.export_zip_path}", mono)
-            v.row("exp_btns", ui.Box { gap: 10.0 }) { mut v =>
-                ui.kit.button(mut v, "ov_exp_dir", "Export Obsidian Folder Now", primary_btn, kth, .ExportObsidianFolder)
-                ui.kit.button(mut v, "ov_exp_zip", "Export Notion .zip Bundle", sec_btn, kth, .ExportNotionZip)
+                ui.kit.button(mut v, "go_trm", "Toggle Bottom Terminal", sec_btn, kth, .ToggleTerminal)
             }
         }
     }
 }
 
-priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
-    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
-    let lbl = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
-    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_MONO) })
+priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: WorkbenchPalette, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(19.5, ui.FACE_BOLD) })
+    let lbl = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.8, ui.FACE_SEMIBOLD) })
+    let mono = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.2, ui.FACE_MONO) })
     let code_box = v.style(ui.Style {
         pad: ui.Insets.all(12.0),
-        radius: 8.0,
-        bg: .Some(t.bg),
+        radius: 6.0,
+        bg: .Some(p.code_bg),
         border_w: 1.0,
-        border: .Some(t.border),
+        border: .Some(p.border),
     })
-    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
-    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 6.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 6.0 }
 
     v.row("sub_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
         v.text("t", "Subnet Calculator, Bit-Boundary Explainer & VLSM Planner", h1)
@@ -945,15 +1374,15 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
             v.row("r1", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 v.col("c1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                     v.text("l1", "IPv4 Address", lbl)
-                    v.field("f_ip", "e.g. 192.168.10.130", s.ip_input, ui.FieldSpec { h: .Fixed(34.0) }, { move val => DesktopMsg.SetIpInput { value: move val } })
+                    v.field("f_ip", "e.g. 192.168.10.130", s.ip_input, ui.FieldSpec { h: .Fixed(32.0) }, { move val => DesktopMsg.SetIpInput { value: move val } })
                 }
-                v.col("c2", ui.Box { w: .Fixed(200.0), gap: 4.0 }) { mut v =>
+                v.col("c2", ui.Box { w: .Fixed(190.0), gap: 4.0 }) { mut v =>
                     v.text("l2", "CIDR or Subnet Mask", lbl)
-                    v.field("f_mask", "/26 or 255.255.255.192", s.mask_input, ui.FieldSpec { h: .Fixed(34.0) }, { move val => DesktopMsg.SetMaskInput { value: move val } })
+                    v.field("f_mask", "/26 or 255.255.255.192", s.mask_input, ui.FieldSpec { h: .Fixed(32.0) }, { move val => DesktopMsg.SetMaskInput { value: move val } })
                 }
                 v.col("c3", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                     v.text("l3", "Check Membership Against Target CIDR", lbl)
-                    v.field("f_chk", "e.g. 192.168.10.128/26", s.check_cidr_input, ui.FieldSpec { h: .Fixed(34.0) }, { move val => DesktopMsg.SetCheckCidrInput { value: move val } })
+                    v.field("f_chk", "e.g. 192.168.10.128/26", s.check_cidr_input, ui.FieldSpec { h: .Fixed(32.0) }, { move val => DesktopMsg.SetCheckCidrInput { value: move val } })
                 }
             }
             v.row("r2", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
@@ -972,7 +1401,7 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
         mut v,
         "sub_binary_card",
         "Aligned Binary Octets & Hand-Calculation Breakdown",
-        "Learn why the address lands in this block: N = Network bit, H = Host bit, | = CIDR prefix boundary.",
+        "N = Network bit, H = Host bit, | = CIDR prefix boundary.",
         .Outlined,
         kth,
     ) { mut v =>
@@ -987,7 +1416,7 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
         mut v,
         "vlsm_card",
         "VLSM Non-Overlapping Multi-VLAN Planner",
-        "Enter comma-separated Name:Hosts demands; planner automatically sorts largest-first to prevent alignment holes.",
+        "Enter comma-separated Name:Hosts demands; planner sorts largest-first to prevent alignment holes.",
         .Outlined,
         kth,
     ) { mut v =>
@@ -996,7 +1425,7 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
                 "f_vlsm",
                 "Engineering:50,Voice:25,Management:10,CoreP2P:2",
                 s.vlsm_spec_input,
-                ui.FieldSpec { h: .Fixed(34.0) },
+                ui.FieldSpec { h: .Fixed(32.0) },
                 { move val => DesktopMsg.SetVlsmSpecInput { value: move val } },
             )
             v.col("vlsm_box", ui.Box { style: code_box, gap: 3.0 }) { mut v =>
@@ -1008,21 +1437,21 @@ priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
     }
 }
 
-priv fn draw_drills_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
-    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
-    let prompt_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.5, ui.FACE_MEDIUM) })
-    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_MONO) })
-    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
-    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
-    let choice_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 8.0, fill: true }
+priv fn draw_drills_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: WorkbenchPalette, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(19.5, ui.FACE_BOLD) })
+    let prompt_st = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(14.2, ui.FACE_MEDIUM) })
+    let mono = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.2, ui.FACE_MONO) })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 6.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 6.0 }
+    let choice_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 6.0, fill: true }
 
     let drill = net_hub.get_practice_drill(s.active_drill_idx)
     let solved = solved_drill_count(s)
-    let ratio: f32 = solved.to_f32() / 8.0
+    let ratio: f32 = solved.to_f32() / net_hub.PRACTICE_DRILL_COUNT.to_f32()
 
     v.row("dr_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-        v.text("t", "Interactive Network Admin Practice Drills", h1)
-        ui.kit.badge(mut v, "prog_b", "$solved / 8 Mastered", if solved == 8 { .Ok } else { .Accent }, kth)
+        v.text("t", "CCNA & Security+ Interactive Practice Drills", h1)
+        ui.kit.badge(mut v, "prog_b", "$solved / ${net_hub.PRACTICE_DRILL_COUNT} Mastered", if solved == net_hub.PRACTICE_DRILL_COUNT { .Ok } else { .Accent }, kth)
         v.space()
         ui.kit.button(mut v, "save_drl_vault", "Save Worked Solution to Vault", sec_btn, kth, .SaveDrillToVault)
         ui.kit.button(mut v, "next_drl", "Next Drill ->", primary_btn, kth, .NextDrill)
@@ -1054,11 +1483,11 @@ priv fn draw_drills_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
                 }
             }
             v.row("hint_row", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                let h_lbl = if s.drill_show_hint { "Hide Hint" } else { "Need a Hint?" }
+                let h_lbl = if s.drill_show_hint { "Hide Hint" } else { "Show Tactical Hint" }
                 ui.kit.button(mut v, "tog_hint", h_lbl, sec_btn, kth, .ToggleDrillHint)
             }
             if s.drill_show_hint {
-                ui.kit.callout(mut v, "hint_box", .Info, "Tactical Hint", drill.hint, kth)
+                ui.kit.callout(mut v, "hint_box", .Info, "Exam & Triage Hint", drill.hint, kth)
             }
         }
     }
@@ -1068,10 +1497,10 @@ priv fn draw_drills_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
         let heading = if grade.correct {
             "Correct - ${grade.submitted}"
         } else {
-            "Review Needed - You picked '${grade.submitted}' (Expected '${grade.expected}')"
+            "Review Needed - Picked '${grade.submitted}' (Expected '${grade.expected}')"
         }
-        ui.kit.callout(mut v, "grade_callout", tone, heading, "Step-by-step derivation below:", kth)
-        ui.kit.card_titled(mut v, "worked_card", "Worked Binary & Routing Explanation", "Save to your vault for spaced-repetition study.", .Outlined, kth) { mut v =>
+        ui.kit.callout(mut v, "grade_callout", tone, heading, "Worked derivation:", kth)
+        ui.kit.card_titled(mut v, "worked_card", "Step-by-Step Derivation", "Save to your vault for spaced-repetition review.", .Outlined, kth) { mut v =>
             v.col("wk_lines", ui.Box { gap: 4.0 }) { mut v =>
                 for line in drill.worked_solution.lines() {
                     v.text("wl", line, mono)
@@ -1081,19 +1510,19 @@ priv fn draw_drills_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Them
     }
 }
 
-priv fn draw_diagnostics_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
-    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
-    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_MONO) })
-    let note_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+priv fn draw_diagnostics_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: WorkbenchPalette, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(19.5, ui.FACE_BOLD) })
+    let mono = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.2, ui.FACE_MONO) })
+    let note_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(12.2, ui.FACE_REGULAR) })
     let console_box = v.style(ui.Style {
         pad: ui.Insets.all(14.0),
-        radius: 8.0,
-        bg: .Some(t.bg),
+        radius: 6.0,
+        bg: .Some(p.code_bg),
         border_w: 1.0,
-        border: .Some(t.border),
+        border: .Some(p.border),
     })
-    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
-    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 6.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 6.0 }
 
     v.row("dg_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
         v.text("t", "Safe Non-Shell Network Diagnostics & BGP Looking Glass", h1)
@@ -1118,7 +1547,7 @@ priv fn draw_diagnostics_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui
                     "dg_target",
                     "Hostname, IPv4/IPv6, or `show ip bgp 1.1.1.0/24`",
                     s.diag_target,
-                    ui.FieldSpec { h: .Fixed(34.0) },
+                    ui.FieldSpec { h: .Fixed(32.0) },
                     { move val => DesktopMsg.SetDiagTarget { value: move val } },
                 )
                 ui.kit.button(mut v, "btn_prev", "Validate Command", sec_btn, kth, .PreviewDiag)
@@ -1143,216 +1572,347 @@ priv fn draw_diagnostics_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui
     }
 }
 
-priv fn draw_knowledge_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
-    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
-    let md_h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(18.0, ui.FACE_BOLD) })
-    let md_h2 = v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
-    let md_body = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-    let md_mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) })
-    let md_meta = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_MONO) })
-    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
-    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+priv fn draw_bundles_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: WorkbenchPalette, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(19.5, ui.FACE_BOLD) })
+    let mono = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.2, ui.FACE_MONO) })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 6.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 6.0 }
 
-    v.row("kb_top_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-        v.text("t", "Knowledge Base & Portable Obsidian / Notion Bundles", h1)
-        v.space()
-        ui.kit.button(mut v, "btn_ref_kb", "Refresh Files", sec_btn, kth, .RefreshDocs)
-    }
+    v.text("bh", "Portable Obsidian Vault & Notion Markdown Bundle Exporter", h1)
 
     ui.kit.card_titled(
         mut v,
         "bundle_export_card",
-        "Take Your Bundle Anywhere (Obsidian Folder or Notion .zip)",
-        "Exports INDEX.md Map of Content + curriculum/ + vault/ with standard YAML frontmatter and relative links.",
+        "Take Your CCNA & Security+ Study Vault Anywhere",
+        "Exports INDEX.md Map of Content + curriculum/ (20 guides) + vault/ (your personal notes & labs) as plain UTF-8 Markdown with YAML frontmatter.",
         .Elevated,
         kth,
     ) { mut v =>
-        v.col("b_col", ui.Box { gap: 10.0 }) { mut v =>
+        v.col("b_col", ui.Box { gap: 12.0 }) { mut v =>
             v.row("dir_r", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 v.field(
                     "f_exp_dir",
                     "Obsidian destination folder",
                     s.export_folder_path,
-                    ui.FieldSpec { h: .Fixed(34.0) },
+                    ui.FieldSpec { h: .Fixed(32.0) },
                     { move val => DesktopMsg.SetExportFolderInput { value: move val } },
                 )
-                ui.kit.button(mut v, "btn_exp_dir", "Export Obsidian Folder", primary_btn, kth, .ExportObsidianFolder)
+                ui.kit.button(mut v, "btn_exp_dir", "Export Obsidian Vault Folder", primary_btn, kth, .ExportObsidianFolder)
             }
             v.row("zip_r", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 v.field(
                     "f_exp_zip",
                     "Notion / shareable .zip file path",
                     s.export_zip_path,
-                    ui.FieldSpec { h: .Fixed(34.0) },
+                    ui.FieldSpec { h: .Fixed(32.0) },
                     { move val => DesktopMsg.SetExportZipInput { value: move val } },
                 )
-                ui.kit.button(mut v, "btn_exp_zip", "Export Notion .zip", sec_btn, kth, .ExportNotionZip)
+                ui.kit.button(mut v, "btn_exp_zip", "Export Notion .zip Bundle", sec_btn, kth, .ExportNotionZip)
             }
         }
     }
 
     ui.kit.card_titled(
         mut v,
-        "quick_note_card",
-        "Create Personal Study Note in My Vault (`vault/notes/`)",
-        "Automatically adds Obsidian/Notion YAML frontmatter; public curriculum `docs/` remains strictly read-only.",
+        "paths_card",
+        "Active Local Storage Roots",
+        "Built-in curriculum `docs/` is strictly read-only; all edits, forked notes, lab captures, and terminal transcripts write to `vault/`.",
         .Outlined,
         kth,
     ) { mut v =>
-        v.col("qn_col", ui.Box { gap: 8.0 }) { mut v =>
-            v.row("qn_r", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                v.field(
-                    "f_ntitle",
-                    "Note title",
-                    s.new_note_title,
-                    ui.FieldSpec { w: .Fixed(260.0), h: .Fixed(34.0) },
-                    { move val => DesktopMsg.SetNewNoteTitle { value: move val } },
-                )
-                v.field(
-                    "f_nbody",
-                    "Markdown summary, CLI commands, or lab observations",
-                    s.new_note_body,
-                    ui.FieldSpec { h: .Fixed(34.0) },
-                    { move val => DesktopMsg.SetNewNoteBody { value: move val } },
-                )
-                ui.kit.button(mut v, "btn_save_note", "Save Note", primary_btn, kth, .SaveCustomNote)
-            }
+        v.col("p_rows", ui.Box { gap: 6.0 }) { mut v =>
+            v.text("p1", "Curriculum Root (Read-Only) : ${s.roots.docs_base}", mono)
+            v.text("p2", "Personal Vault (Writable)   : ${s.roots.vault_base}", mono)
+            v.text("p3", "Loaded Documents            : ${s.all_docs.len()} total (${count_vault_notes(s)} personal vault notes)", mono)
         }
     }
+}
 
-    let badge_lbl = if s.selected_doc_is_vault { "MY VAULT (WRITABLE)" } else { "CURRICULUM (READ-ONLY)" }
-    ui.kit.card_titled(
-        mut v,
-        "doc_reader_card",
-        s.selected_doc_title,
-        "$badge_lbl  -  ${s.selected_doc_scoped}",
-        .Elevated,
-        kth,
-    ) { mut v =>
-        v.col("md_lines", ui.Box { gap: 5.0 }) { mut v =>
-            let in_frontmatter = false
-            let fm_fences: u64 = 0
-            let in_code = false
-            for line in s.selected_doc_content.lines() {
-                let trimmed = line.trim()
-                if trimmed == "---" && fm_fences < 2 && !in_code {
-                    fm_fences += 1
-                    in_frontmatter = fm_fences == 1
-                    continue
-                }
-                if in_frontmatter {
-                    v.text("fm", "  $trimmed", md_meta)
-                    continue
-                }
-                if trimmed.starts_with("```") {
-                    in_code = !in_code
-                    continue
-                }
-                if in_code || trimmed.starts_with("|") {
-                    v.text("code_ln", line, md_mono)
-                } else if trimmed.starts_with("# ") {
-                    v.text("h1_ln", "${trimmed[2..]}", md_h1)
-                } else if trimmed.starts_with("## ") {
-                    v.text("h2_ln", "${trimmed[3..]}", md_h2)
-                } else if trimmed.starts_with("### ") {
-                    v.text("h3_ln", "${trimmed[4..]}", md_h2)
-                } else if !trimmed.is_empty() {
-                    v.text("p_ln", line, md_body)
-                }
-            }
+// ============================================================================
+// Activity Bar Icon Cell Helper (48x44 with VS Code 2pt Left Accent Indicator)
+// ============================================================================
+
+priv fn draw_activity_cell(
+    mut v: ui.View<DesktopMsg>,
+    key: str,
+    active: bool,
+    accent: ui.Color,
+    hover_bg: ui.Color,
+    msg: DesktopMsg,
+    paint_icon: |mut ui.View<DesktopMsg>| -> (),
+) {
+    let cell_st = v.style(ui.Style {
+        hover_bg: .Some(hover_bg),
+        radius: 0.0,
+    })
+    v.stack(key, ui.Box { w: .Fixed(48.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: cell_st }) { mut v =>
+        if active {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect { x: 0.0, y: 8.0, w: 2.5, h: 28.0 },
+                fill: accent,
+                radius: 1.0,
+            })
         }
+        v.on_click(msg.clone())
+        paint_icon(mut v)
     }
+}
+
+// ============================================================================
+// Main Workbench View (`draw_desktop`)
+// ============================================================================
+
+pub fn side_sash_key() -> ui.Id {
+    ui.key("desktop_root").child("workspace_body").child("side_sash")
+}
+
+pub fn term_sash_key() -> ui.Id {
+    ui.key("desktop_root").child("workspace_body").child("main_column").child("term_sash")
 }
 
 pub fn draw_desktop(s: DesktopApp, mut v: ui.View<DesktopMsg>) {
-    let t = if s.dark_mode { ui.Theme.dark() } else { ui.Theme.light() }
+    let p = palette_for(s.dark_mode)
     let kth = tok_theme(s.dark_mode)
+    let hov = v.hovered()
 
-    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
-    let topbar_st = v.style(ui.Style {
-        pad: ui.Insets.xy(16.0, 10.0),
-        bg: .Some(t.surface),
+    let root_st = v.style(ui.Style { bg: .Some(p.editor_bg) })
+    // macOS unified titlebar with 86pt left reserve so native traffic-light buttons NEVER underlap our logo or controls!
+    let titlebar_st = v.style(ui.Style {
+        pad: ui.Insets { left: MACOS_TRAFFIC_LIGHT_PAD_LEFT, right: 12.0, top: 4.0, bottom: 4.0 },
+        bg: .Some(p.titlebar_bg),
         border_w: 1.0,
-        border: .Some(t.border),
+        border: .Some(p.border),
     })
-    let rail_st = v.style(ui.Style {
-        pad: ui.Insets.all(12.0),
-        bg: .Some(t.surface),
+    let act_bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(0.0, 6.0),
+        bg: .Some(p.activity_bg),
         border_w: 1.0,
-        border: .Some(t.border),
+        border: .Some(p.border),
     })
-    let brand_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.5, ui.FACE_BOLD) })
-    let crumb_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-    let stat_lbl = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
-    let canvas_st = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let statusbar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 0.0),
+        bg: .Some(p.statusbar_bg),
+    })
 
-    let nav_back_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0, disabled: !s.hub.can_go_back() }
-    let nav_fwd_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0, disabled: !s.hub.can_go_forward() }
-    let top_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0 }
+    let brand_st = v.style(ui.Style { color: .Some(p.text_bright), font: ui.Font.sized(13.2, ui.FACE_BOLD) })
+    let crumb_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(12.2, ui.FACE_MEDIUM) })
+    let sb_txt = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: ui.Font.sized(11.2, ui.FACE_MEDIUM) })
+    let canvas_pad = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let top_sm_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 5.0 }
 
     v.col("desktop_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
-        // Top Command & History Bar
-        v.row("topbar", ui.Box { w: .Fill, h: .Fixed(52.0), align: .Center, gap: 10.0, style: topbar_st }) { mut v =>
-            v.text("brand", "NETWORK TOOLS HUB", brand_st)
-            ui.kit.badge(mut v, "ver_b", "Blood v0.2.0", .Accent, kth)
-            ui.kit.button(mut v, "btn_back", "< Back", nav_back_btn, kth, .NavBack)
-            ui.kit.button(mut v, "btn_fwd", "Forward >", nav_fwd_btn, kth, .NavForward)
-            v.text("crumb", section_label(s.section), crumb_st)
+        // Global VS Code / Obsidian Keyboard Shortcuts
+        v.on_key(.Char { ch: 98u32 }, ui.Mods { cmd: true }, .ToggleSidebar)   // Cmd+B
+        v.on_key(.Char { ch: 106u32 }, ui.Mods { cmd: true }, .ToggleTerminal) // Cmd+J
+        v.on_key(.Char { ch: 116u32 }, ui.Mods { cmd: true }, .ToggleTerminal) // Cmd+T
+        v.on_key(.Char { ch: 96u32 }, ui.Mods { cmd: true }, .ToggleTerminal)  // Cmd+`
+        v.on_key(.Char { ch: 96u32 }, ui.Mods { ctrl: true }, .ToggleTerminal) // Ctrl+`
+        v.on_key(.Char { ch: 91u32 }, ui.Mods { cmd: true }, .NavBack)         // Cmd+[
+        v.on_key(.Char { ch: 93u32 }, ui.Mods { cmd: true }, .NavForward)      // Cmd+]
+
+        // 1. macOS Traffic-Light-Safe Top TitleBar (`38pt`, left inset `86pt`)
+        v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, gap: 8.0, style: titlebar_st }) { mut v =>
+            v.row("brand_group", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                draw_icon_brand_mark(mut v, "logo", p.accent, p.text_bright)
+                v.text("brand", "Network Tools Hub", brand_st)
+            }
+
+            // Back / Forward vector navigation buttons
+            let back_ok = can_nav_back(s)
+            let fwd_ok = can_nav_forward(s)
+            let nav_btn_st = v.style(ui.Style {
+                pad: ui.Insets.xy(6.0, 5.0),
+                radius: 5.0,
+                hover_bg: .Some(p.hover_bg),
+            })
+            v.row("btn_back", ui.Box { align: .Center, style: nav_btn_st }) { mut v =>
+                if back_ok {
+                    v.on_click(.NavBack)
+                }
+                draw_icon_nav_arrow(mut v, "ic", false, if back_ok { p.text_primary } else { p.text_muted.with_alpha(0.35) })
+            }
+            v.row("btn_fwd", ui.Box { align: .Center, style: nav_btn_st }) { mut v =>
+                if fwd_ok {
+                    v.on_click(.NavForward)
+                }
+                draw_icon_nav_arrow(mut v, "ic", true, if fwd_ok { p.text_primary } else { p.text_muted.with_alpha(0.35) })
+            }
+
+            v.text("crumb", active_breadcrumb(s), crumb_st)
             v.space()
-            let side_lbl = if s.hub.sidebar_open { "Hide Explorer" } else { "Show Explorer" }
-            ui.kit.button(mut v, "btn_side", side_lbl, top_btn, kth, .ToggleSidebar)
-            ui.kit.switch(mut v, "sw_theme", "Dark", s.dark_mode, .ToggleTheme, kth)
-            ui.kit.button(mut v, "btn_quick_zip", "Export .zip", top_btn, kth, .ExportNotionZip)
+
+            // VS Code Top-Right Layout Toggles (Sidebar, Bottom Terminal, Export)
+            let lay_side_st = v.style(ui.Style {
+                pad: ui.Insets.xy(7.0, 5.0),
+                radius: 5.0,
+                bg: .Some(if s.hub.sidebar_open { p.accent.with_alpha(0.22) } else { ui.Color.clear() }),
+                hover_bg: .Some(p.hover_bg),
+            })
+            v.row("btn_toggle_side", ui.Box { align: .Center, style: lay_side_st }) { mut v =>
+                v.on_click(.ToggleSidebar)
+                draw_icon_layout_sidebar(mut v, "ic", s.hub.sidebar_open, if s.hub.sidebar_open { p.accent } else { p.text_muted })
+            }
+
+            let lay_term_st = v.style(ui.Style {
+                pad: ui.Insets.xy(7.0, 5.0),
+                radius: 5.0,
+                bg: .Some(if s.terminal_open { p.accent.with_alpha(0.22) } else { ui.Color.clear() }),
+                hover_bg: .Some(p.hover_bg),
+            })
+            v.row("btn_toggle_term", ui.Box { align: .Center, style: lay_term_st }) { mut v =>
+                v.on_click(.ToggleTerminal)
+                draw_icon_layout_terminal(mut v, "ic", s.terminal_open, if s.terminal_open { p.accent } else { p.text_muted })
+            }
+
+            ui.kit.button(mut v, "btn_quick_zip", "Export .zip", top_sm_btn, kth, .ExportNotionZip)
         }
 
+        // Optional Dismissible Status Banner
         if !s.status_banner.is_empty() {
-            let banner_pad = v.style(ui.Style { pad: ui.Insets.xy(16.0, 8.0), bg: .Some(t.surface) })
+            let banner_pad = v.style(ui.Style {
+                pad: ui.Insets.xy(16.0, 6.0),
+                bg: .Some(p.header_bg),
+                border_w: 1.0,
+                border: .Some(p.border),
+            })
             v.row("banner_bar", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: banner_pad }) { mut v =>
                 let tone: ui.kit.BadgeTone = if s.status_ok { .Ok } else { .Danger }
-                let tag = if s.status_ok { "READY" } else { "NOTICE" }
+                let tag = if s.status_ok { "SAVED" } else { "NOTICE" }
                 ui.kit.badge(mut v, "st_tag", tag, tone, kth)
                 v.text("st_msg", s.status_banner, crumb_st)
                 v.space()
-                ui.kit.button(mut v, "st_close", "Dismiss", top_btn, kth, .DismissBanner)
+                ui.kit.button(mut v, "st_close", "Dismiss", top_sm_btn, kth, .DismissBanner)
             }
         }
 
-        // 3-Pane Workspace Body
+        // 2. Main Workbench Body: [48pt Iconic ActivityBar] | [Resizable SidePanel + 6pt Sash] | [Main Workspace / Bottom Terminal]
         v.row("workspace_body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            // 1. Left Activity Rail
-            v.col("activity_rail", ui.Box { w: .Fixed(204.0), h: .Fill, gap: 6.0, style: rail_st }) { mut v =>
-                draw_nav_item(mut v, "nav_ov", "Overview & Path", s.section is .Overview, t, .SwitchSection { section: .Overview })
-                draw_nav_item(mut v, "nav_sub", "Subnet & VLSM Lab", s.section is .SubnetLab, t, .SwitchSection { section: .SubnetLab })
-                draw_nav_item(mut v, "nav_drl", "Practice Drills", s.section is .PracticeDrills, t, .SwitchSection { section: .PracticeDrills })
-                draw_nav_item(mut v, "nav_dg", "Diagnostics & BGP", s.section is .Diagnostics, t, .SwitchSection { section: .Diagnostics })
-                draw_nav_item(mut v, "nav_kb", "Knowledge & Export", s.section is .Knowledge, t, .SwitchSection { section: .Knowledge })
-                v.space()
-                v.text("st_docs", "Loaded Docs : ${s.all_docs.len()}", stat_lbl)
-                v.text("st_drls", "Drills Done : ${solved_drill_count(s)} / 8", stat_lbl)
-                v.text("st_turn", "Nav Steps   : ${s.hub.nav_turns}", stat_lbl)
-            }
+            let act_hover = ui.Color.from_rgb(0xffffffu32, 0.08)
+            let act_active_fg = ui.Color.from_rgb(0xffffffu32, 1.0)
+            let act_idle_fg = ui.Color.from_rgb(0x969696u32, 1.0)
 
-            // 2. Context Explorer Sidebar (collapsible)
-            if s.hub.sidebar_open {
-                draw_sidebar_panel(s, mut v, t, kth)
-            }
-
-            // 3. Main Tool / Reader Canvas
-            v.scroll("main_canvas", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: canvas_st }) { mut v =>
-                match s.section {
-                    .Overview => draw_overview_canvas(s, mut v, t, kth),
-                    .SubnetLab => draw_subnet_canvas(s, mut v, t, kth),
-                    .PracticeDrills => draw_drills_canvas(s, mut v, t, kth),
-                    .Diagnostics => draw_diagnostics_canvas(s, mut v, t, kth),
-                    .Knowledge => draw_knowledge_canvas(s, mut v, t, kth),
+            // A. Left 48pt Iconic Activity Bar (Obsidian + VS Code icons)
+            v.col("activity_bar", ui.Box { w: .Fixed(48.0), h: .Fill, gap: 2.0, style: act_bar_st }) { mut v =>
+                let is_kb = s.section is .Knowledge
+                draw_activity_cell(mut v, "act_vault", is_kb, p.accent, act_hover, .ActivityIconClick { section: .Knowledge }) { mut v =>
+                    draw_icon_vault_book(mut v, "i", if is_kb { act_active_fg } else { act_idle_fg })
                 }
+                let is_ov = s.section is .Overview
+                draw_activity_cell(mut v, "act_overview", is_ov, p.accent, act_hover, .ActivityIconClick { section: .Overview }) { mut v =>
+                    draw_icon_home(mut v, "i", if is_ov { act_active_fg } else { act_idle_fg })
+                }
+                let is_sub = s.section is .SubnetLab
+                draw_activity_cell(mut v, "act_subnet", is_sub, p.accent, act_hover, .ActivityIconClick { section: .SubnetLab }) { mut v =>
+                    draw_icon_network(mut v, "i", if is_sub { act_active_fg } else { act_idle_fg })
+                }
+                let is_drl = s.section is .PracticeDrills
+                draw_activity_cell(mut v, "act_drills", is_drl, p.accent, act_hover, .ActivityIconClick { section: .PracticeDrills }) { mut v =>
+                    draw_icon_practice(mut v, "i", if is_drl { act_active_fg } else { act_idle_fg })
+                }
+                let is_dg = s.section is .Diagnostics
+                draw_activity_cell(mut v, "act_diag", is_dg, p.accent, act_hover, .ActivityIconClick { section: .Diagnostics }) { mut v =>
+                    draw_icon_route(mut v, "i", if is_dg { act_active_fg } else { act_idle_fg })
+                }
+
+                v.space()
+
+                draw_activity_cell(mut v, "act_term", s.terminal_open, p.teal, act_hover, .ToggleTerminal) { mut v =>
+                    draw_icon_terminal(mut v, "i", if s.terminal_open { p.teal } else { act_idle_fg })
+                }
+                let is_bnd = s.section is .Bundles
+                draw_activity_cell(mut v, "act_bundles", is_bnd, p.accent, act_hover, .ActivityIconClick { section: .Bundles }) { mut v =>
+                    draw_icon_bundle(mut v, "i", if is_bnd { act_active_fg } else { act_idle_fg })
+                }
+                draw_activity_cell(mut v, "act_theme", false, p.accent, act_hover, .ToggleTheme) { mut v =>
+                    draw_icon_theme(mut v, "i", s.dark_mode, act_idle_fg)
+                }
+            }
+
+            // B. Resizable Left Side Panel + 6pt Draggable Vertical Splitter Sash
+            if s.hub.sidebar_open {
+                draw_tool_context_sidebar(s, mut v, p, kth)
+
+                let v_hot = s.dragging_sidebar || hov == side_sash_key()
+                let v_sash_st = v.style(ui.Style {
+                    bg: .Some(if v_hot { p.accent.with_alpha(0.18) } else { p.sidebar_bg }),
+                })
+                let v_line_col = if v_hot { p.accent } else { p.border }
+                let v_line_w: f32 = if v_hot { 2.0 } else { 1.0 }
+                v.stack("side_sash", ui.Box { w: .Fixed(6.0), h: .Fill, style: v_sash_st }) { mut v =>
+                    let _ = v.paint_rect(ui.PaintRect {
+                        at: ui.Rect { x: 0.0, y: 0.0, w: v_line_w, h: 9999.0 },
+                        fill: v_line_col,
+                        pin_x: .Center,
+                    })
+                }
+                v.on_drag({ ev: ui.DragEvent => .Some(DesktopMsg.DragSidebar { ev }) })
+            }
+
+            // C. Right Main Column: Top Editor/Tool Area + Optional Resizable Bottom Terminal Drawer
+            v.col("main_column", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if s.section is .Knowledge {
+                    draw_obsidian_markdown_workspace(s, mut v, p, kth)
+                } else {
+                    v.scroll("main_canvas", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: canvas_pad }) { mut v =>
+                        match s.section {
+                            .Overview => draw_overview_canvas(s, mut v, p, kth),
+                            .SubnetLab => draw_subnet_canvas(s, mut v, p, kth),
+                            .PracticeDrills => draw_drills_canvas(s, mut v, p, kth),
+                            .Diagnostics => draw_diagnostics_canvas(s, mut v, p, kth),
+                            .Bundles => draw_bundles_canvas(s, mut v, p, kth),
+                            .Knowledge => {}
+                        }
+                    }
+                }
+
+                if s.terminal_open {
+                    let h_hot = s.dragging_terminal || hov == term_sash_key()
+                    let h_sash_st = v.style(ui.Style {
+                        bg: .Some(if h_hot { p.accent.with_alpha(0.18) } else { p.sidebar_bg }),
+                    })
+                    let h_line_col = if h_hot { p.accent } else { p.border }
+                    let h_line_h: f32 = if h_hot { 2.0 } else { 1.0 }
+                    v.stack("term_sash", ui.Box { w: .Fill, h: .Fixed(6.0), style: h_sash_st }) { mut v =>
+                        let _ = v.paint_rect(ui.PaintRect {
+                            at: ui.Rect { x: 0.0, y: 0.0, w: 9999.0, h: h_line_h },
+                            fill: h_line_col,
+                            pin_y: .Center,
+                        })
+                    }
+                    v.on_drag({ ev: ui.DragEvent => .Some(DesktopMsg.DragTerminal { ev }) })
+
+                    draw_terminal_drawer(s, mut v, p, kth)
+                }
+            }
+        }
+
+        // 3. VS Code Bottom Status Bar (`24pt`)
+        v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 16.0, style: statusbar_st }) { mut v =>
+            v.text("sb_ver", "Network Tools Hub v0.3.0 (Blood)", sb_txt)
+            v.text("sb_docs", "Vault: ${s.all_docs.len()} Markdown Notes", sb_txt)
+            v.text("sb_drl", "CCNA/Sec+ Drills: ${solved_drill_count(s)} / ${net_hub.PRACTICE_DRILL_COUNT}", sb_txt)
+            v.space()
+            let side_w_int = s.sidebar_w.to_u64()
+            if s.hub.sidebar_open {
+                v.text("sb_sw", "Explorer: ${side_w_int}pt", sb_txt)
+            }
+            let term_status = if s.terminal_open { ">_ Hide Terminal (Cmd+J)" } else { ">_ Open Terminal (Cmd+J)" }
+            let sb_btn_st = v.style(ui.Style {
+                pad: ui.Insets.xy(8.0, 2.0),
+                radius: 3.0,
+                hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.16)),
+            })
+            v.row("sb_term_btn", ui.Box { align: .Center, style: sb_btn_st }) { mut v =>
+                v.on_click(.ToggleTerminal)
+                v.text("t", term_status, sb_txt)
             }
         }
     }
 }
 
-priv fn resolve_default_paths() -> (net_hub.VaultRoots, str, str) needs { std.sys.Env, std.sys.Fs } {
+priv fn resolve_default_paths() -> (net_hub.VaultRoots, str, str, str) needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? "."
+    let pwd = std.sys.Env.var("PWD") ?? home.clone()
     let env_docs = std.sys.Env.var("NET_HUB_DOCS") ?? ""
     let docs_base = if !env_docs.is_empty() {
         env_docs
@@ -1373,9 +1933,10 @@ priv fn resolve_default_paths() -> (net_hub.VaultRoots, str, str) needs { std.sy
         "$home/Documents/NetworkToolsHub/vault"
     }
 
+    let shell_cwd = if (try { std.sys.Fs.list(pwd)? }).is_ok() { pwd } else { home.clone() }
     let export_dir = "$home/Documents/NetworkAdmin-Obsidian-Vault"
     let export_zip = "$home/Documents/NetworkAdmin-Notion-Bundle.zip"
-    (net_hub.VaultRoots { docs_base, vault_base }, export_dir, export_zip)
+    (net_hub.VaultRoots { docs_base, vault_base }, export_dir, export_zip, shell_cwd)
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
@@ -1384,11 +1945,16 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.St
         std.sys.Stdio.eprintln("vault init notice: ${std.text.show(mkdir_err)}")
     }
     let app = DesktopApp.new_pure(paths.0, paths.1, paths.2)
+    app.workspace_cwd = paths.3.clone()
+    if !app.term_tabs.is_empty() {
+        app.term_tabs[0].cwd = paths.3
+    }
     reload_docs_from_disk(mut app)
+    load_doc_into_viewer(mut app, "docs/START_HERE.md", false)
 
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--smoke-headless" {
-        let scene = ui.Scene.open<DesktopMsg>(2048u64, 1280.0, 820.0)
+        let scene = ui.Scene.open<DesktopMsg>(4096u64, 1280.0, 820.0)
         scene.prefer(.Instant)
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
@@ -1398,20 +1964,27 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.St
     }
 
     provide { ui.WindowHost } {
-        let win_w: f32 = 1280.0
-        let win_h: f32 = 820.0
-        let title = "Network Tools Hub - Learning & Diagnostics Workbench"
-        let sh = ui.Window.open(win_w, win_h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        let win_w: f32 = 1320.0
+        let win_h: f32 = 840.0
+        let title = "Network Tools Hub - CCNA & Security+ Study Workbench"
+        let mode = ui.SurfaceMode.Standard {
+            min_w_pt: 900.0,
+            min_h_pt: 580.0,
+        }
+        let sh = ui.Window.open(win_w, win_h, title, ui.tokens.Theme.Dark, mode)
         if !sh.is_open() {
             return 2
         }
         defer sh.close()
+        let live_procs = ShellProcPool.new()
         let scene = ui.Scene.new<DesktopMsg>(win_w, win_h)
         let started = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
         let drv = move started.0
         let pump = move started.1
         let done = false
         defer { if !done { drv.abort(mut scene) } }
+        let v_sash_id = side_sash_key()
+        let h_sash_id = term_sash_key()
         loop {
             match move pump {
                 .Done => break,
@@ -1420,15 +1993,25 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.St
                     let stepped = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
                     drv = move stepped.0
                     pump = move stepped.1
+                    let hov = scene.hovered()
+                    let want_cursor: ui.PointerCursor = if app.dragging_sidebar || hov == v_sash_id {
+                        .ResizeEW
+                    } else if app.dragging_terminal || hov == h_sash_id {
+                        .ResizeNS
+                    } else {
+                        .Default
+                    }
+                    let _ = sh.set_cursor(want_cursor)
                 }
                 .On { msg } => {
                     let sink = ui.dispatch_prepare(mut scene)
-                    let sink2 = handle_desktop_msg(mut app, move msg, move sink)
+                    let sink2 = handle_desktop_msg(mut app, mut live_procs, move msg, move sink)
                     ui.dispatch_commit(mut scene, move sink2)
                     pump = .Draw
                 }
             }
         }
+        consume_live_procs(move live_procs)
         done = true
         0
     }

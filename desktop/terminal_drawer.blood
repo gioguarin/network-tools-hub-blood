@@ -1,0 +1,523 @@
+namespace net_hub_desktop
+
+pub const TERM_SCROLLBACK_MAX: u64 = 400
+pub const TERM_MIN_H: f32 = 140.0
+pub const TERM_MAX_H: f32 = 520.0
+pub const TERM_DEFAULT_H: f32 = 232.0
+
+@derive(Copy, Eq, Show)
+pub enum TermLineKind {
+    Prompt
+    Stdout
+    Stderr
+    Info
+}
+
+@derive(Eq, Show)
+pub struct TermLine {
+    pub kind: TermLineKind
+    pub text: str
+}
+
+@derive(Eq, Show)
+pub struct TermTab {
+    pub id: u64
+    pub title: str
+    pub cwd: str
+    pub input: str
+    pub scrollback: Vec<TermLine>
+    pub history: Vec<str>
+    pub hist_cursor: Option<u64>
+    pub is_running: bool
+    pub active_cmd: str
+}
+
+pub struct LiveChildSlot {
+    pub tab_id: u64
+    pub child: std.sys.IoChild
+}
+
+pub struct ShellProcPool {
+    pub active: Option<LiveChildSlot>
+}
+
+pub fn ShellProcPool.new() -> ShellProcPool {
+    ShellProcPool { active: .None }
+}
+
+pub fn consume_live_procs(move pool: ShellProcPool) needs { std.sys.Process } {
+    let ShellProcPool { active } = move pool
+    match move active {
+        .Some(slot) => {
+            let LiveChildSlot { tab_id: _, child } = move slot
+            child.abort()
+        }
+        .None => {}
+    }
+}
+
+/// Strips ANSI CSI (`ESC [ ... m/K/H`) and OSC escape sequences so terminal scrollback renders cleanly.
+pub fn strip_ansi_codes(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = raw.byte(i)
+        if b == 27u8 {
+            if i + 1 < n && raw.byte(i + 1) == '[' {
+                i += 2
+                while i < n {
+                    let cb: u8 = raw.byte(i)
+                    i += 1
+                    if cb >= 64u8 && cb <= 126u8 {
+                        break
+                    }
+                }
+                continue
+            } else if i + 1 < n && raw.byte(i + 1) == ']' {
+                i += 2
+                while i < n {
+                    let ob: u8 = raw.byte(i)
+                    i += 1
+                    if ob == 7u8 {
+                        break
+                    }
+                }
+                continue
+            }
+            i += 1
+            continue
+        }
+        if b != '\r' {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn TermTab.new(id: u64, initial_cwd: str) -> TermTab {
+    let lines: Vec<TermLine> = [
+        TermLine {
+            kind: .Info,
+            text: "Network Tools Hub Shell (Tab #$id) - Type `help`, `dig`, `ping -c 3 1.1.1.1`, `traceroute`, `netstat -rn`, or `clear`.",
+        },
+    ]
+    TermTab {
+        id,
+        title: "zsh #$id",
+        cwd: initial_cwd.clone(),
+        input: "",
+        scrollback: lines,
+        history: [],
+        hist_cursor: .None,
+        is_running: false,
+        active_cmd: "",
+    }
+}
+
+pub fn push_term_line(mut tab: TermTab, kind: TermLineKind, text: str) {
+    let cleaned = strip_ansi_codes(text)
+    for ln in cleaned.lines() {
+        tab.scrollback.push(TermLine { kind, text: ln.clone() })
+    }
+    if tab.scrollback.len() > TERM_SCROLLBACK_MAX {
+        let drop_n = tab.scrollback.len() - TERM_SCROLLBACK_MAX
+        let trimmed: Vec<TermLine> = []
+        for i in drop_n..tab.scrollback.len() {
+            trimmed.push(tab.scrollback[i].clone())
+        }
+        tab.scrollback = trimmed
+    }
+}
+
+pub fn term_step_history(mut tab: TermTab, prev: bool) {
+    let n = tab.history.len()
+    if n == 0 {
+        return
+    }
+    if prev {
+        let next_ix = match tab.hist_cursor {
+            .None => n - 1,
+            .Some(ix) => if ix > 0 { ix - 1 } else { 0 },
+        }
+        tab.hist_cursor = .Some(next_ix)
+        tab.input = tab.history[next_ix].clone()
+    } else {
+        match tab.hist_cursor {
+            .None => {}
+            .Some(ix) => {
+                if ix + 1 < n {
+                    let next_ix = ix + 1
+                    tab.hist_cursor = .Some(next_ix)
+                    tab.input = tab.history[next_ix].clone()
+                } else {
+                    tab.hist_cursor = .None
+                    tab.input = ""
+                }
+            }
+        }
+    }
+}
+
+/// Launches or executes a terminal command inside the active tab without blocking the 60/120fps UI loop.
+pub fn submit_terminal_command(
+    mut app: DesktopApp,
+    mut pool: ShellProcPool,
+    raw_override: Option<str>,
+) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if app.term_tabs.is_empty() {
+        return false
+    }
+    let idx = if app.active_term_tab < app.term_tabs.len() { app.active_term_tab } else { 0 }
+    let raw_cmd = match raw_override {
+        .Some(ov) => ov,
+        .None => app.term_tabs[idx].input.clone(),
+    }
+    let line = raw_cmd.trim()
+    let cur_cwd = app.term_tabs[idx].cwd.clone()
+    push_term_line(mut app.term_tabs[idx], .Prompt, "$cur_cwd $$ $line")
+    app.term_tabs[idx].input = ""
+    app.term_tabs[idx].hist_cursor = .None
+    if line.is_empty() {
+        return false
+    }
+    app.term_tabs[idx].history.push(line.clone())
+
+    if line == "clear" || line == "cls" {
+        app.term_tabs[idx].scrollback.clear()
+        return false
+    }
+    if line == "pwd" {
+        push_term_line(mut app.term_tabs[idx], .Stdout, cur_cwd)
+        return false
+    }
+    if line == "help" {
+        push_term_line(mut app.term_tabs[idx], .Info, "Built-ins: cd <dir>, pwd, clear, help | Network tools: ping -c 4 <host>, traceroute -m 12 <host>, dig <domain>, arp -a, netstat -rn, ifconfig")
+        return false
+    }
+    if line == "cd" || line.starts_with("cd ") {
+        let arg = if line == "cd" { "" } else { "${line[3..]}".trim() }
+        let home = std.sys.Env.var("HOME") ?? cur_cwd.clone()
+        let candidate = if arg.is_empty() || arg == "~" {
+            home
+        } else if arg.starts_with("~/") && arg.len() > 2 {
+            std.path.normalize("$home/${arg[2..]}")
+        } else if arg.starts_with("/") {
+            std.path.normalize(arg)
+        } else {
+            std.path.normalize(std.path.join(cur_cwd, arg))
+        }
+        if (try { std.sys.Fs.list(candidate)? }).is_ok() {
+            app.term_tabs[idx].cwd = candidate
+        } else {
+            push_term_line(mut app.term_tabs[idx], .Stderr, "cd: no such directory: $candidate")
+        }
+        return false
+    }
+
+    if pool.active.is_some() {
+        push_term_line(mut app.term_tabs[idx], .Stderr, "A command is currently streaming. Click 'Kill / Ctrl+C' to stop it before launching another.")
+        return true
+    }
+
+    // Auto-bound bare `ping <host>` on macOS/Linux to `-c 4` so interactive learners don't accidentally run infinite ping without knowing Kill
+    let effective_script = if line.starts_with("ping ") && !line.contains(" -c") {
+        "ping -c 4 ${line[5..]}"
+    } else {
+        line.clone()
+    }
+
+    let cmd = std.sys.shell_command(effective_script)
+    std.sys.in_dir(mut cmd, cur_cwd)
+    match try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } {
+        .Ok(child) => {
+            let tab_id = app.term_tabs[idx].id
+            app.term_tabs[idx].is_running = true
+            app.term_tabs[idx].active_cmd = line
+            let prev = std.mem.replace(mut pool.active, .Some(LiveChildSlot { tab_id, child: move child }))
+            match move prev {
+                .Some(old_slot) => {
+                    let LiveChildSlot { tab_id: _, child: old_c } = move old_slot
+                    old_c.abort()
+                }
+                .None => {}
+            }
+            true
+        }
+        .Err(err) => {
+            push_term_line(mut app.term_tabs[idx], .Stderr, "spawn failed: ${std.text.show(err)}")
+            false
+        }
+    }
+}
+
+pub fn poll_terminal_child(mut app: DesktopApp, mut pool: ShellProcPool) -> bool needs { std.sys.Process } {
+    let cur_opt = std.mem.replace(mut pool.active, .None)
+    let slot = match move cur_opt {
+        .Some(s) => move s,
+        .None => return false,
+    }
+    let LiveChildSlot { tab_id, child } = move slot
+    let tab_pos: Option<u64> = .None
+    for i in 0..app.term_tabs.len() {
+        if app.term_tabs[i].id == tab_id {
+            tab_pos = .Some(i)
+            break
+        }
+    }
+    let out_buf = std.bytes.Bytes.new()
+    if (try { child.read_stdout_within(mut out_buf, 0u64)? }) is .Ok(n_out) {
+        if n_out > 0u64 {
+            if tab_pos is .Some(ti) {
+                push_term_line(mut app.term_tabs[ti], .Stdout, std.text.from_utf8_lossy(out_buf.view_of()))
+            }
+        }
+    }
+    let err_buf = std.bytes.Bytes.new()
+    if (try { child.read_stderr_within(mut err_buf, 0u64)? }) is .Ok(n_err) {
+        if n_err > 0u64 {
+            if tab_pos is .Some(ti) {
+                push_term_line(mut app.term_tabs[ti], .Stderr, std.text.from_utf8_lossy(err_buf.view_of()))
+            }
+        }
+    }
+
+    match try { child.try_wait()? } {
+        .Ok(done_opt) => {
+            if done_opt is .Some(exit_st) {
+                let tail_out = std.bytes.Bytes.new()
+                if (try { child.read_stdout_within(mut tail_out, 0u64)? }) is .Ok(no2) {
+                    if no2 > 0u64 && tab_pos is .Some(ti) {
+                        push_term_line(mut app.term_tabs[ti], .Stdout, std.text.from_utf8_lossy(tail_out.view_of()))
+                    }
+                }
+                let tail_err = std.bytes.Bytes.new()
+                if (try { child.read_stderr_within(mut tail_err, 0u64)? }) is .Ok(ne2) {
+                    if ne2 > 0u64 && tab_pos is .Some(ti) {
+                        push_term_line(mut app.term_tabs[ti], .Stderr, std.text.from_utf8_lossy(tail_err.view_of()))
+                    }
+                }
+                match try { child.close_exit()? } {
+                    .Ok(_) => {}
+                    .Err(close_err) => {
+                        if tab_pos is .Some(ti) {
+                            push_term_line(mut app.term_tabs[ti], .Stderr, "close notice: ${std.text.show(close_err)}")
+                        }
+                    }
+                }
+                if tab_pos is .Some(ti) {
+                    app.term_tabs[ti].is_running = false
+                    app.term_tabs[ti].active_cmd = ""
+                    match exit_st {
+                        .Code { code } => {
+                            if code != 0u8 {
+                                push_term_line(mut app.term_tabs[ti], .Info, "[process exited with status $code]")
+                            }
+                        }
+                        .Signal { number } => {
+                            push_term_line(mut app.term_tabs[ti], .Info, "[process terminated by signal $number]")
+                        }
+                        .Unknown => {}
+                    }
+                }
+                false
+            } else {
+                let prev_none = std.mem.replace(mut pool.active, .Some(LiveChildSlot { tab_id, child: move child }))
+                match move prev_none {
+                    .Some(old_slot) => {
+                        let LiveChildSlot { tab_id: _, child: old_c } = move old_slot
+                        old_c.abort()
+                    }
+                    .None => {}
+                }
+                true
+            }
+        }
+        .Err(_) => {
+            child.abort()
+            if tab_pos is .Some(ti) {
+                app.term_tabs[ti].is_running = false
+                app.term_tabs[ti].active_cmd = ""
+            }
+            false
+        }
+    }
+}
+
+pub fn kill_active_terminal_child(mut app: DesktopApp, mut pool: ShellProcPool) needs { std.sys.Process } {
+    let cur_opt = std.mem.replace(mut pool.active, .None)
+    match move cur_opt {
+        .Some(slot) => {
+            let LiveChildSlot { tab_id, child } = move slot
+            child.abort()
+            for i in 0..app.term_tabs.len() {
+                if app.term_tabs[i].id == tab_id {
+                    app.term_tabs[i].is_running = false
+                    app.term_tabs[i].active_cmd = ""
+                    push_term_line(mut app.term_tabs[i], .Info, "^C [terminated active process]")
+                }
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Renders the VS Code-style docked bottom terminal drawer (tabs, quick network lab presets,Clear/Kill/Save, scrollback, prompt).
+pub fn draw_terminal_drawer(
+    s: DesktopApp,
+    mut v: ui.View<DesktopMsg>,
+    p: WorkbenchPalette,
+    kth: ui.tokens.Theme,
+) {
+    let drawer_st = v.style(ui.Style {
+        bg: .Some(p.editor_bg),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let hdr_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 4.0),
+        bg: .Some(p.sidebar_bg),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let quick_bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 4.0),
+        bg: .Some(p.header_bg),
+    })
+    let prompt_bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0),
+        bg: .Some(p.sidebar_bg),
+        border_w: 1.0,
+        border: .Some(p.border),
+    })
+    let lbl_hdr = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+    let mono_prompt = v.style(ui.Style { color: .Some(p.teal), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+    let mono_out = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+    let mono_err = v.style(ui.Style { color: .Some(p.danger), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+    let mono_info = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.5, ui.FACE_MONO) })
+    let sm_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 4.0 }
+    let pri_sm_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: 4.0 }
+
+    let tab_idx = if s.active_term_tab < s.term_tabs.len() { s.active_term_tab } else { 0 }
+
+    v.col("terminal_drawer", ui.Box { w: .Fill, h: .Fixed(s.terminal_h), style: drawer_st }) { mut v =>
+        // 1. VS Code Terminal Tab & Action Header Bar (`34pt`)
+        v.row("term_header", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 6.0, style: hdr_st }) { mut v =>
+            draw_icon_terminal(mut v, "th_ico", p.accent)
+            v.text("th_lbl", "TERMINAL", lbl_hdr)
+
+            for i in 0..s.term_tabs.len() {
+                let tab = s.term_tabs[i]
+                let is_act = i == tab_idx
+                let tab_st = v.style(ui.Style {
+                    pad: ui.Insets.xy(10.0, 4.0),
+                    radius: 4.0,
+                    bg: .Some(if is_act { p.editor_bg } else { p.header_bg }),
+                    hover_bg: .Some(p.hover_bg),
+                    border_w: 1.0,
+                    border: .Some(if is_act { p.accent } else { p.border }),
+                })
+                let tab_txt = v.style(ui.Style {
+                    color: .Some(if is_act { p.text_bright } else { p.text_muted }),
+                    font: ui.Font.sized(11.5, if is_act { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }),
+                })
+                let title_disp = if tab.is_running { "${tab.title} *" } else { tab.title.clone() }
+                v.row("ttab_$i", ui.Box { align: .Center, gap: 6.0, style: tab_st }) { mut v =>
+                    v.on_click(.TermSelectTab { index: i })
+                    v.text("ttl", title_disp, tab_txt)
+                }
+            }
+
+            let add_st = v.style(ui.Style {
+                pad: ui.Insets.xy(6.0, 5.0),
+                radius: 4.0,
+                bg: .Some(p.header_bg),
+                hover_bg: .Some(p.hover_bg),
+            })
+            v.row("btn_term_new", ui.Box { align: .Center, style: add_st }) { mut v =>
+                v.on_click(.TermNewTab)
+                draw_icon_plus(mut v, "p", p.text_primary)
+            }
+
+            v.space()
+
+            if tab_idx < s.term_tabs.len() && s.term_tabs[tab_idx].is_running {
+                ui.kit.badge(mut v, "run_b", "RUNNING: ${s.term_tabs[tab_idx].active_cmd}", .Accent, kth)
+            }
+            ui.kit.button(mut v, "btn_term_save", "Save Log to Vault", sm_btn, kth, .TermSaveToVault)
+            ui.kit.button(mut v, "btn_term_clear", "Clear", sm_btn, kth, .TermClear)
+            ui.kit.button(mut v, "btn_term_kill", "Kill / Ctrl+C", sm_btn, kth, .TermKill)
+            if s.term_tabs.len() > 1 {
+                ui.kit.button(mut v, "btn_term_close_tab", "Close Tab", sm_btn, kth, .TermCloseActiveTab)
+            }
+            ui.kit.button(mut v, "btn_term_hide", "Hide", sm_btn, kth, .ToggleTerminal)
+        }
+
+        // 2. Quick Network Admin One-Click Shell Starters
+        v.row("term_quick_chips", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, style: quick_bar_st }) { mut v =>
+            v.text("ql", "Quick Lab:", lbl_hdr)
+            let chips: [(str, str); 5] = [
+                ("dig +short he.net", "dig +noall +answer route-server.he.net A"),
+                ("ping 1.1.1.1", "ping -c 3 1.1.1.1"),
+                ("routes (netstat)", "netstat -rn | head -n 22"),
+                ("ARP cache", "arp -a"),
+                ("interfaces", "ifconfig | grep -E '^[a-z0-9]+:|inet '"),
+            ]
+            for ci in 0..5u64 {
+                let ch = chips[ci]
+                let chip_lbl = ch.0.clone()
+                let chip_cmd = ch.1.clone()
+                let chip_st = v.style(ui.Style {
+                    pad: ui.Insets.xy(8.0, 2.0),
+                    radius: 4.0,
+                    bg: .Some(p.sidebar_bg),
+                    hover_bg: .Some(p.selection_bg),
+                    border_w: 1.0,
+                    border: .Some(p.border),
+                })
+                let chip_txt = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(11.0, ui.FACE_MONO) })
+                v.row("tchip_$ci", ui.Box { align: .Center, style: chip_st }) { mut v =>
+                    v.on_click(.TermRunQuick { command: chip_cmd })
+                    v.text("c", chip_lbl, chip_txt)
+                }
+            }
+        }
+
+        // 3. Scrollable Monospace Output Buffer
+        v.scroll("term_scrollback", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) }) }) { mut v =>
+            if tab_idx < s.term_tabs.len() {
+                let lines = s.term_tabs[tab_idx].scrollback
+                for li in 0..lines.len() {
+                    let item = lines[li]
+                    let st_line = match item.kind {
+                        .Prompt => mono_prompt,
+                        .Stdout => mono_out,
+                        .Stderr => mono_err,
+                        .Info => mono_info,
+                    }
+                    v.text("tl_$li", item.text, st_line)
+                }
+            }
+        }
+
+        // 4. Interactive Shell Prompt (`Enter` to run, `Up`/`Down` history, `Ctrl+C` abort)
+        let cur_cwd = if tab_idx < s.term_tabs.len() { s.term_tabs[tab_idx].cwd.clone() } else { "." }
+        let cur_in = if tab_idx < s.term_tabs.len() { s.term_tabs[tab_idx].input.clone() } else { "" }
+        v.row("term_prompt_bar", ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, gap: 8.0, style: prompt_bar_st }) { mut v =>
+            v.text("cwd_lbl", "$cur_cwd $$", mono_prompt)
+            v.field(
+                "term_cmd_input",
+                "Enter shell or network command (Enter to run, Up/Down for history, `cd`, `dig`, `ping`, `clear`)...",
+                cur_in,
+                ui.FieldSpec { w: .Fill, h: .Fixed(28.0) },
+                { move val => DesktopMsg.TermSetInput { value: move val } },
+            )
+            v.on_key(.Enter, ui.Mods {}, .TermSubmit)
+            v.on_key(.Up, ui.Mods {}, .TermHistoryPrev)
+            v.on_key(.Down, ui.Mods {}, .TermHistoryNext)
+            v.on_key(.Char { ch: 99u32 }, ui.Mods { ctrl: true }, .TermKill)
+            ui.kit.button(mut v, "btn_term_exec", "Run", pri_sm_btn, kth, .TermSubmit)
+        }
+    }
+}
