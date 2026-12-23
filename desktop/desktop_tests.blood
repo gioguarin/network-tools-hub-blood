@@ -1,0 +1,70 @@
+namespace net_hub_desktop
+
+priv fn on_pure_wrapper(
+    mut s: DesktopApp,
+    move msg: DesktopMsg,
+    move cmds: ui.Cmds<DesktopMsg>,
+) -> ui.Cmds<DesktopMsg> {
+    let _ = step_desktop_pure(mut s, move msg)
+    cmds
+}
+
+test "headless desktop UI renders all 5 workspace sections and preserves Back/Forward navigation" {
+    let roots = net_hub.VaultRoots { docs_base: "/docs", vault_base: "/vault" }
+    let app = DesktopApp.new_pure(roots, "/export/obsidian", "/export/notion.zip")
+    let scene = ui.Scene.open<DesktopMsg>(2048u64, 1280.0, 820.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+
+    // Initial Overview frame
+    let k0 = scene.step_with(app, mut shell, text, draw_desktop)
+    assert k0 is ui.engine.FrameKind.Rebuild { .. }
+    assert app.section == .Overview
+
+    // Switch across all 4 specialized sections and render each frame headlessly
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .SubnetLab })
+    scene.invalidate()
+    let k1 = scene.step_with(app, mut shell, text, draw_desktop)
+    assert k1 is ui.engine.FrameKind.Rebuild { .. }
+    assert app.subnet_summary.contains("192.168.10.128/26")
+
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .PracticeDrills })
+    let _ = step_desktop_pure(mut app, .PickDrillChoice { choice: 2 })
+    assert app.drill_solved[0]
+    scene.invalidate()
+    let k2 = scene.step_with(app, mut shell, text, draw_desktop)
+    assert k2 is ui.engine.FrameKind.Rebuild { .. }
+
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .Diagnostics })
+    let _ = step_desktop_pure(mut app, .ApplyDiagPreset { tab: 3, target: "show ip bgp 1.1.1.1\nconfigure terminal" })
+    assert !app.diag_allowed
+    scene.invalidate()
+    let k3 = scene.step_with(app, mut shell, text, draw_desktop)
+    assert k3 is ui.engine.FrameKind.Rebuild { .. }
+
+    let _ = step_desktop_pure(mut app, .SwitchSection { section: .Knowledge })
+    scene.invalidate()
+    let k4 = scene.step_with(app, mut shell, text, draw_desktop)
+    assert k4 is ui.engine.FrameKind.Rebuild { .. }
+
+    // Verify Back then Forward restores Knowledge view without losing forward history
+    let _ = step_desktop_pure(mut app, .NavBack)
+    assert app.section == .Diagnostics
+    let _ = step_desktop_pure(mut app, .NavForward)
+    assert app.section == .Knowledge
+
+    // Verify Light theme frame also builds cleanly
+    let _ = step_desktop_pure(mut app, .ToggleTheme)
+    assert !app.dark_mode
+    scene.invalidate()
+    let k5 = scene.step_with(app, mut shell, text, draw_desktop)
+    assert k5 is ui.engine.FrameKind.Rebuild { .. }
+
+    // Verify interactive control click dispatch through Scene
+    if scene.control(ui.key("desktop_root").child("topbar").child("btn_side")) is .Some(pick) {
+        let was_open = app.hub.sidebar_open
+        scene.dispatch_pick_with(mut app, pick, draw_desktop, on_pure_wrapper)
+        assert app.hub.sidebar_open != was_open
+    }
+}

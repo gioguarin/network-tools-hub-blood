@@ -1,0 +1,506 @@
+namespace net_hub
+
+pub const MAX_IMPORT_ZIP_ENTRIES: u64 = 256
+pub const MAX_IMPORT_ARCHIVE_BYTES: u64 = 8_388_608u64
+pub const MAX_IMPORT_ENTRY_BYTES: u64 = 524_288u64
+pub const MAX_IMPORT_TOTAL_BYTES: u64 = 16_777_216u64
+
+@derive(Eq, Show)
+pub struct NoteMeta {
+    pub title: str
+    pub category: str
+    pub tags: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct DocEntry {
+    pub root: DocRoot
+    pub scoped_path: str
+    pub rel_path: str
+    pub title: str
+}
+
+@derive(Eq, Show)
+pub struct BundleStats {
+    pub docs_exported: u64
+    pub vault_notes_exported: u64
+    pub total_files: u64
+    pub destination: str
+}
+
+priv fn escape_yaml_double_quoted(s: str) -> str {
+    let clean = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", " ").replace("\n", " ")
+    clean.trim()
+}
+
+/// Renders a portable Markdown document with YAML frontmatter compatible with
+/// both Obsidian Properties (`tags` list) and Notion's Markdown & CSV importer.
+pub fn render_portable_note(meta: NoteMeta, body_markdown: str) -> str {
+    let title_esc = escape_yaml_double_quoted(meta.title)
+    let cat_esc = escape_yaml_double_quoted(meta.category)
+    let out = ""
+    out.push("---\n")
+    out.push("title: \"$title_esc\"\n")
+    out.push("category: \"$cat_esc\"\n")
+    if !meta.tags.is_empty() {
+        out.push("tags:\n")
+        for tag in meta.tags {
+            let clean_tag = slugify_note_name(tag)
+            if !clean_tag.is_empty() {
+                out.push("  - $clean_tag\n")
+            }
+        }
+    }
+    out.push("---\n\n")
+    out.push("# ${meta.title.trim()}\n\n")
+    out.push(body_markdown.trim())
+    out.push("\n")
+    out
+}
+
+/// Converts an arbitrary title into a safe lowercase `a-z0-9-` filename stem.
+pub fn slugify_note_name(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let last_dash = true
+    for i in 0..raw.len() {
+        let b: u8 = raw.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            out.push_byte(b)
+            last_dash = false
+        } else if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+            last_dash = false
+        } else if !last_dash && out.len() > 0 {
+            out.push_byte('-')
+            last_dash = true
+        }
+        if out.len() >= 48 {
+            break
+        }
+    }
+    let s = out.to_str() ?? "note"
+    let trimmed = if s.ends_with("-") && s.len() > 1 {
+        "${s[..(s.len() - 1)]}"
+    } else {
+        s
+    }
+    if trimmed.is_empty() { "note" } else { trimmed }
+}
+
+/// Extracts the first `# Heading` or YAML `title:` from Markdown text, falling back to `fallback`.
+pub fn extract_markdown_title(markdown: str, fallback: str) -> str {
+    let lines = markdown.lines()
+    for line in lines {
+        let t = line.trim()
+        if t.starts_with("title:") {
+            let val = "${t[6..]}".trim()
+            if val.len() >= 2 && val.starts_with("\"") && val.ends_with("\"") {
+                return "${val[1..(val.len() - 1)]}"
+            }
+            if !val.is_empty() {
+                return val
+            }
+        }
+        if t.starts_with("# ") {
+            let h = "${t[2..]}".trim()
+            if !h.is_empty() {
+                return h
+            }
+        }
+    }
+    fallback.clone()
+}
+
+priv fn collect_md_recursive(
+    root: DocRoot,
+    base_dir: str,
+    rel_prefix: str,
+    depth: u64,
+    mut out: Vec<DocEntry>,
+) needs { std.sys.Fs } {
+    if depth > MAX_VAULT_DEPTH {
+        return
+    }
+    let dir_path = if rel_prefix.is_empty() {
+        base_dir.clone()
+    } else {
+        "$base_dir/$rel_prefix"
+    }
+    if !(std.sys.Fs.exists(dir_path) ?? false) {
+        return
+    }
+    let .Ok(entries) = (try { std.sys.Fs.list(dir_path)? }) else {
+        return
+    }
+    let names: Vec<str> = []
+    for e in entries {
+        if !e.name.starts_with(".") {
+            names.push(e.name.clone())
+        }
+    }
+    names.sort()
+
+    let root_tag = match root {
+        .Docs => "docs",
+        .Vault => "vault",
+    }
+    for name in names {
+        let child_rel = if rel_prefix.is_empty() { name.clone() } else { "$rel_prefix/$name" }
+        let child_full = "$base_dir/$child_rel"
+        let n = name.len()
+        let is_md = n >= 4
+            && name.byte(n - 3) == '.'
+            && (name.byte(n - 2) == 'm' || name.byte(n - 2) == 'M')
+            && (name.byte(n - 1) == 'd' || name.byte(n - 1) == 'D')
+        if is_md {
+            let text = std.sys.Fs.read_text(child_full) ?? ""
+            let stem = "${name[..(n - 3)]}"
+            let title = extract_markdown_title(text, stem)
+            out.push(DocEntry {
+                root,
+                scoped_path: "$root_tag/$child_rel",
+                rel_path: child_rel,
+                title,
+            })
+        } else if (try { std.sys.Fs.list(child_full)? }).is_ok() {
+            collect_md_recursive(root, base_dir, child_rel, depth + 1, mut out)
+        }
+    }
+}
+
+/// Discovers all `.md` guides in `docs/` and user lab notes in `vault/` in deterministic order.
+pub fn list_knowledge_docs(roots: VaultRoots) -> Vec<DocEntry> needs { std.sys.Fs } {
+    let out: Vec<DocEntry> = []
+    collect_md_recursive(.Docs, roots.docs_base, "", 0, mut out)
+    collect_md_recursive(.Vault, roots.vault_base, "", 0, mut out)
+    out
+}
+
+/// Smart-case fuzzy search across Knowledge Base titles and paths powered by `pkg/fuzzy`.
+pub fn fuzzy_search_docs(docs: Vec<DocEntry>, query: str, limit: u64) -> Vec<DocEntry> {
+    let q = query.trim()
+    if q.is_empty() {
+        let capped: Vec<DocEntry> = []
+        for i in 0..docs.len() {
+            if limit > 0 && capped.len() >= limit {
+                break
+            }
+            capped.push(DocEntry {
+                root: docs[i].root,
+                scoped_path: docs[i].scoped_path.clone(),
+                rel_path: docs[i].rel_path.clone(),
+                title: docs[i].title.clone(),
+            })
+        }
+        return capped
+    }
+    let hay: Vec<str> = []
+    for d in docs {
+        hay.push("${d.title} ${d.scoped_path}")
+    }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let cap = if limit == 0 { docs.len() } else { limit }
+    let hits = matcher.rank_lines(q, hay, cap, .Fuzzy)
+    let ranked_docs: Vec<DocEntry> = []
+    for hit in hits {
+        if hit.index < docs.len() {
+            let src = docs[hit.index]
+            ranked_docs.push(DocEntry {
+                root: src.root,
+                scoped_path: src.scoped_path.clone(),
+                rel_path: src.rel_path.clone(),
+                title: src.title.clone(),
+            })
+        }
+    }
+    ranked_docs
+}
+
+/// Generates a root `INDEX.md` Map of Content with relative Markdown links that open cleanly
+/// in Obsidian (Graph View + File Explorer), Notion (nested Markdown pages), and GitHub.
+pub fn generate_bundle_index_markdown(docs: Vec<DocEntry>) -> str {
+    let body = ""
+    body.push("Portable Network Administration Knowledge Bundle exported from **Network Tools Hub (Blood Edition)**.\n\n")
+    body.push("- **Obsidian**: Choose *Open folder as vault* on this bundle folder.\n")
+    body.push("- **Notion**: Choose *Import -> Markdown & CSV* and select the exported `.zip` archive.\n\n")
+
+    body.push("## Curriculum & Reference Guides (`curriculum/`)\n\n")
+    let docs_count: u64 = 0
+    for d in docs {
+        if d.root is .Docs {
+            body.push("- [${d.title}](curriculum/${d.rel_path})\n")
+            docs_count += 1
+        }
+    }
+    if docs_count == 0 {
+        body.push("- *(No built-in curriculum files found)*\n")
+    }
+
+    body.push("\n## Personal Lab Notebook (`vault/`)\n\n")
+    let vault_count: u64 = 0
+    for d in docs {
+        if d.root is .Vault {
+            body.push("- [${d.title}](vault/${d.rel_path})\n")
+            vault_count += 1
+        }
+    }
+    if vault_count == 0 {
+        body.push("- *(No personal lab notes saved yet - save a Subnet, VLSM, Drill, or Diagnostic note from the app)*\n")
+    }
+
+    render_portable_note(
+        NoteMeta {
+            title: "Network Administration Study Vault - Index",
+            category: "index",
+            tags: ["networking", "study-vault", "obsidian", "notion"],
+        },
+        body,
+    )
+}
+
+/// Saves a Subnet calculation directly into `vault/labs/<slug>.md` as a portable Obsidian/Notion note.
+pub fn save_subnet_lab_note(roots: VaultRoots, info: SubnetInfo) -> ContainedDoc needs { std.sys.Fs } fails { VaultError } {
+    let slug = slugify_note_name("subnet-${info.network_address}-${info.cidr}")
+    let scoped = "vault/labs/$slug.md"
+    let body = ""
+    body.push("Saved from **Subnet & VLSM Lab**.\n\n")
+    body.push("| Field | Value |\n")
+    body.push("| :--- | :--- |\n")
+    body.push("| Input IP / Prefix | `${info.ip_address}/${info.cidr}` |\n")
+    body.push("| Network Address | `${info.network_address}` |\n")
+    body.push("| Subnet Mask | `${info.subnet_mask}` (`${info.wildcard_mask}` wildcard) |\n")
+    body.push("| Broadcast Address | `${info.broadcast_address}` |\n")
+    body.push("| Usable Host Range | `${info.first_host} - ${info.last_host}` |\n")
+    body.push("| Total / Usable Hosts | `${info.total_hosts}` total (`${info.usable_hosts}` usable) |\n")
+    body.push("| Address Class | ${info.ip_class} |\n\n")
+    body.push("### Binary Alignment\n\n")
+    body.push("```text\n")
+    body.push(explain_subnet_bits(info))
+    body.push("IP Decimal   : ${info.ip_decimal_padded}\n")
+    body.push("IP Binary    : ${info.ip_binary}\n")
+    body.push("Mask Binary  : ${info.subnet_mask_binary}\n")
+    body.push("```\n\n")
+    body.push("Related Guide: [IPv4 and Subnetting Fundamentals](../../curriculum/networking/01-ipv4-and-subnetting.md)\n")
+
+    let markdown = render_portable_note(
+        NoteMeta {
+            title: "Subnet Lab - ${info.ip_address}/${info.cidr}",
+            category: "subnet-lab",
+            tags: ["networking", "subnetting", "lab"],
+        },
+        body,
+    )
+    save_knowledge_doc(roots, scoped, markdown)?
+}
+
+/// Saves a worked Practice Drill attempt into `vault/drills/<slug>.md` for spaced-repetition review.
+pub fn save_practice_lab_note(roots: VaultRoots, drill: PracticeDrill, grade: PracticeGrade) -> ContainedDoc needs { std.sys.Fs } fails { VaultError } {
+    let slug = slugify_note_name("drill-${drill.id}-${drill.title}")
+    let scoped = "vault/drills/$slug.md"
+    let status = if grade.correct { "PASS" } else { "REVIEW" }
+    let body = ""
+    body.push("- **Track**: ${drill.track}\n")
+    body.push("- **Result**: `$status` (Submitted: `${grade.submitted}` | Expected: `${grade.expected}`)\n\n")
+    body.push("## Scenario\n\n")
+    body.push("${drill.prompt}\n\n")
+    body.push("## Worked Solution\n\n")
+    body.push("```text\n${drill.worked_solution}\n```\n")
+
+    let markdown = render_portable_note(
+        NoteMeta {
+            title: "Practice Drill #${drill.id + 1} - ${drill.title}",
+            category: "practice-drill",
+            tags: ["networking", "practice", slugify_note_name(drill.track)],
+        },
+        body,
+    )
+    save_knowledge_doc(roots, scoped, markdown)?
+}
+
+/// Builds a portable `.zip` archive in memory containing `INDEX.md`, `curriculum/**/*.md`, and `vault/**/*.md`.
+pub fn export_bundle_zip_bytes(roots: VaultRoots) -> (Vec<u8>, BundleStats) needs { std.sys.Fs } fails { VaultError } {
+    let docs = list_knowledge_docs(roots)
+    let archive = zip.Archive.new()
+    let index_md = generate_bundle_index_markdown(docs)
+    if (try { archive.put("INDEX.md", std.bytes.of_str(index_md), .Deflated)? }).is_err() {
+        fail VaultError.Io { detail: "failed to pack INDEX.md into zip" }
+    }
+
+    let docs_exported: u64 = 0
+    let vault_exported: u64 = 0
+    for entry in docs {
+        let content = read_knowledge_doc(roots, entry.scoped_path)?
+        let zip_entry_path = match entry.root {
+            .Docs => {
+                docs_exported += 1
+                "curriculum/${entry.rel_path}"
+            }
+            .Vault => {
+                vault_exported += 1
+                "vault/${entry.rel_path}"
+            }
+        }
+        if (try { archive.put(zip_entry_path, std.bytes.of_str(content), .Deflated)? }).is_err() {
+            fail VaultError.Io { detail: "failed to pack $zip_entry_path" }
+        }
+    }
+    let stats = BundleStats {
+        docs_exported,
+        vault_notes_exported: vault_exported,
+        total_files: docs_exported + vault_exported + 1,
+        destination: "memory.zip",
+    }
+    (archive.to_bytes(), stats)
+}
+
+/// Writes a Notion-ready & shareable `.zip` bundle to `dest_zip_path`.
+pub fn export_bundle_zip_file(roots: VaultRoots, dest_zip_path: str) -> BundleStats needs { std.sys.Fs } fails { VaultError } {
+    let trimmed = dest_zip_path.trim()
+    if trimmed.is_empty() || has_control_byte(trimmed) {
+        fail VaultError.EmptyPath
+    }
+    let packed = export_bundle_zip_bytes(roots)?
+    if (try { std.path.parent(trimmed)? }) is .Ok(parent_dir) {
+        if !parent_dir.is_empty() {
+            try {
+                std.sys.Fs.make_dir_all(parent_dir)?
+            } catch {
+                std.sys.IoError { .. } => fail VaultError.Io { detail: "mkdir failed: $parent_dir" }
+            }
+        }
+    }
+    try {
+        std.sys.Fs.write(trimmed, packed.0)?
+    } catch {
+        std.sys.IoError { .. } => fail VaultError.Io { detail: "failed writing zip bundle: $trimmed" }
+    }
+    BundleStats {
+        docs_exported: packed.1.docs_exported,
+        vault_notes_exported: packed.1.vault_notes_exported,
+        total_files: packed.1.total_files,
+        destination: trimmed,
+    }
+}
+
+/// Exports an Obsidian-ready plain folder vault (`INDEX.md` + `curriculum/` + `vault/`) to `dest_dir`.
+pub fn export_bundle_folder(roots: VaultRoots, dest_dir: str) -> BundleStats needs { std.sys.Fs } fails { VaultError } {
+    let trimmed = dest_dir.trim()
+    if trimmed.is_empty() || has_control_byte(trimmed) {
+        fail VaultError.EmptyPath
+    }
+    try {
+        std.sys.Fs.make_dir_all(trimmed)?
+    } catch {
+        std.sys.IoError { .. } => fail VaultError.Io { detail: "mkdir failed: $trimmed" }
+    }
+    let docs = list_knowledge_docs(roots)
+    let index_md = generate_bundle_index_markdown(docs)
+    try {
+        std.sys.write_text("$trimmed/INDEX.md", index_md)?
+    } catch {
+        std.sys.IoError { .. } => fail VaultError.Io { detail: "write INDEX.md failed" }
+    }
+
+    let docs_exported: u64 = 0
+    let vault_exported: u64 = 0
+    for entry in docs {
+        let content = read_knowledge_doc(roots, entry.scoped_path)?
+        let sub_path = match entry.root {
+            .Docs => {
+                docs_exported += 1
+                "$trimmed/curriculum/${entry.rel_path}"
+            }
+            .Vault => {
+                vault_exported += 1
+                "$trimmed/vault/${entry.rel_path}"
+            }
+        }
+        if (try { std.path.parent(sub_path)? }) is .Ok(pdir) {
+            try {
+                std.sys.Fs.make_dir_all(pdir)?
+            } catch {
+                std.sys.IoError { .. } => fail VaultError.Io { detail: "mkdir failed: $pdir" }
+            }
+        }
+        try {
+            std.sys.write_text(sub_path, content)?
+        } catch {
+            std.sys.IoError { .. } => fail VaultError.Io { detail: "write failed: $sub_path" }
+        }
+    }
+    BundleStats {
+        docs_exported,
+        vault_notes_exported: vault_exported,
+        total_files: docs_exported + vault_exported + 1,
+        destination: trimmed,
+    }
+}
+
+/// Hardened `.zip` importer: enforces `pkg/zip` decompression caps AND `resolve_doc_path` containment
+/// so zip-slip (`../`), absolute paths, non-`.md` files, and `docs/` overwrites are rejected fail-closed.
+pub fn import_bundle_zip_bytes(roots: VaultRoots, pack_name: str, zip_bytes: [u8]) -> u64 needs { std.sys.Fs } fails { VaultError } {
+    let safe_pack = slugify_note_name(pack_name)
+    let opts = zip.Options {
+        max_entries: MAX_IMPORT_ZIP_ENTRIES,
+        max_archive_bytes: MAX_IMPORT_ARCHIVE_BYTES,
+        max_entry_bytes: MAX_IMPORT_ENTRY_BYTES,
+        max_inflated_bytes: MAX_IMPORT_TOTAL_BYTES,
+        max_inflate_bytes: MAX_IMPORT_TOTAL_BYTES,
+    }
+    let archive = try {
+        zip.Archive.from_bytes_with(zip_bytes, opts)?
+    } catch {
+        zip.Error.Truncated => fail VaultError.Io { detail: "zip archive truncated" }
+        zip.Error.Malformed => fail VaultError.Io { detail: "zip archive malformed" }
+        zip.Error.InvalidName { .. } => fail VaultError.PathTraversal
+        zip.Error.DuplicateEntry => fail VaultError.Io { detail: "duplicate zip entry" }
+        zip.Error.Overlap => fail VaultError.Io { detail: "overlapping zip entries" }
+        zip.Error.Unsupported { .. } => fail VaultError.Io { detail: "unsupported zip feature" }
+        zip.Error.TooManyEntries { .. } => fail VaultError.DepthExceeded
+        zip.Error.ArchiveTooLarge { .. } => fail VaultError.Io { detail: "zip archive exceeds size limit" }
+        zip.Error.EntryTooLarge { .. } => fail VaultError.Io { detail: "zip entry exceeds size limit" }
+        zip.Error.AggregateTooLarge { .. } => fail VaultError.Io { detail: "zip uncompressed total exceeds limit" }
+        zip.Error.InflatedTooLarge { .. } => fail VaultError.Io { detail: "zip inflate limit exceeded" }
+        zip.Error.SizeMismatch => fail VaultError.Io { detail: "zip size mismatch" }
+        zip.Error.CrcMismatch => fail VaultError.Io { detail: "zip CRC mismatch" }
+        zip.Error.Missing => fail VaultError.Io { detail: "zip entry missing" }
+    }
+
+    let entries = archive.entries()
+    // Pre-validate every entry path BEFORE writing a single file to disk (atomic fail-closed validation)
+    let planned: Vec<(u64, str)> = []
+    for i in 0..entries.len() {
+        let raw_entry_path = entries[i].path
+        if raw_entry_path.ends_with("/") {
+            continue
+        }
+        let candidate_scoped = "vault/imported/$safe_pack/$raw_entry_path"
+        let validated = resolve_doc_path(roots.docs_base, roots.vault_base, candidate_scoped)?
+        if !(validated.root is .Vault) {
+            fail VaultError.DocsReadOnly
+        }
+        planned.push((i, validated.scoped_path))
+    }
+
+    let imported_count: u64 = 0
+    for item in planned {
+        let raw_bytes = try {
+            archive.bytes_at(item.0, opts)?
+        } catch {
+            zip.Error.Truncated | zip.Error.Malformed | zip.Error.InvalidName { .. }
+            | zip.Error.DuplicateEntry | zip.Error.Overlap | zip.Error.Unsupported { .. }
+            | zip.Error.TooManyEntries { .. } | zip.Error.ArchiveTooLarge { .. }
+            | zip.Error.EntryTooLarge { .. } | zip.Error.AggregateTooLarge { .. }
+            | zip.Error.InflatedTooLarge { .. } | zip.Error.SizeMismatch
+            | zip.Error.CrcMismatch | zip.Error.Missing => fail VaultError.Io { detail: "failed inflating zip entry" }
+        }
+        let text = try {
+            std.text.from_utf8(raw_bytes)?
+        } catch {
+            std.Malformed { .. } => fail VaultError.Io { detail: "imported Markdown must be valid UTF-8" }
+        }
+        let _ = save_knowledge_doc(roots, item.1, text)?
+        imported_count += 1
+    }
+    imported_count
+}

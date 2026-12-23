@@ -1,0 +1,339 @@
+namespace net_hub
+
+priv fn usage_text() -> str {
+    let out = ""
+    out.push("Network Tools Hub v0.2.0 (Blood native core & CLI - zero FFI, portable Obsidian/Notion bundles)\n")
+    out.push("Usage:\n")
+    out.push("  net_hub demo                                        Run capability, VLSM, drill & bundle showcase\n")
+    out.push("  net_hub subnet <ip> <mask_or_cidr>                  Calculate RFC-3021 IPv4 subnet + bit boundary\n")
+    out.push("  net_hub split <ip> <mask_or_cidr> <child_cidr>      Split parent CIDR into equal child subnets\n")
+    out.push("  net_hub vlsm <parent_cidr> <name:hosts,...>         Compute non-overlapping VLSM Markdown plan\n")
+    out.push("  net_hub check <ip> <target_cidr>                    Check whether IPv4 address belongs to CIDR\n")
+    out.push("  net_hub drill [0..7] [answer]                       Show or grade a Network Admin practice drill\n")
+    out.push("  net_hub diag <ping|trace|dns|bgp> <target> [arg]    Run bounded, non-shell safe network diagnostic\n")
+    out.push("  net_hub guard-url <url>                             Validate external URL against http(s) allowlist\n")
+    out.push("  net_hub guard-bgp <host> <command>                  Validate route-server host & BGP query\n")
+    out.push("  net_hub search <query> <docs> <vault>               Fuzzy-search curriculum & vault Markdown notes\n")
+    out.push("  net_hub md <scoped_doc> <docs> <vault>              Render contained Markdown doc to terminal ANSI\n")
+    out.push("  net_hub md-save <scoped_doc> <docs> <vault>         Save starter note to vault/ (refuses docs/)\n")
+    out.push("  net_hub bundle-dir <dest_dir> <docs> <vault>        Export Obsidian-ready Markdown folder vault\n")
+    out.push("  net_hub bundle-zip <dest.zip> <docs> <vault>        Export Notion-ready portable .zip bundle\n")
+    out.push("  net_hub bundle-import <src.zip> <pack> <docs> <vlt> Import external .zip Markdown pack safely\n")
+    out
+}
+
+priv fn parse_vlsm_cli_specs(spec_csv: str) -> Vec<VlsmDemand> {
+    let out: Vec<VlsmDemand> = []
+    let items = spec_csv.split(",")
+    for item in items {
+        let pair = item.trim().split(":")
+        if pair.len() == 2 {
+            let label = pair[0].trim()
+            let count = std.num.parse_u64(pair[1].trim()) ?? 0
+            if !label.is_empty() && count > 0 {
+                out.push(VlsmDemand { name: label, required_hosts: count })
+            }
+        }
+    }
+    out
+}
+
+pub fn run_demo_report() -> str {
+    let out = ""
+    out.push("=== Network Tools Hub v0.2.0 (Blood Native Learning & Diagnostics Core) ===\n\n")
+
+    if (try { calculate_subnet("192.168.10.130", "/26")? }) is .Ok(sub) {
+        out.push("[1] Subnet & Hand-Calculation Bit Boundary (/26):\n")
+        out.push(render_subnet_report(sub.clone()))
+        out.push(explain_subnet_bits(sub))
+        out.push("\n")
+    }
+
+    let sample_demands: Vec<VlsmDemand> = [
+        VlsmDemand { name: "Voice-VLAN", required_hosts: 50 },
+        VlsmDemand { name: "Engineering", required_hosts: 110 },
+        VlsmDemand { name: "Core-P2P", required_hosts: 2 },
+    ]
+    if (try { plan_vlsm("10.20.0.0/24", sample_demands, true)? }) is .Ok(vlsm_rows) {
+        out.push("[2] Non-Overlapping VLSM Planner (`10.20.0.0/24`):\n")
+        out.push(render_markdown_ansi(render_vlsm_markdown_table("10.20.0.0/24", vlsm_rows), 88))
+        out.push("\n")
+    }
+
+    let d6 = get_practice_drill(6)
+    let g6 = grade_practice_text(6, "c")
+    out.push("[3] Interactive Practice Drill (#${d6.id + 1} - ${d6.title}):\n")
+    out.push("  Prompt : ${d6.prompt}\n")
+    out.push("  Answer : ${g6.expected} (graded correct=${g6.correct})\n\n")
+
+    if (try { check_subnet_membership("192.168.42.19", "192.168.42.0/24")? }) is .Ok(chk) {
+        let traversal_blocked = (try { resolve_doc_path("/app/docs", "/user/vault", "vault/../../etc/passwd")? }).is_err()
+        let scheme_blocked = (try { validate_external_url("ms-msdt:/id PCWDiagnostic")? }).is_err()
+        let rs_ok = (try { validate_route_server_host("route-server.he.net")? }).is_ok()
+        let crlf_blocked = (try { validate_bgp_command("show ip bgp 1.1.1.1\r\nconfigure terminal")? }).is_err()
+        let rel_ok = resolve_relative_md_link("docs/routing/05-bgp-and-looking-glass.md", "./04-routing-and-longest-prefix-match.md") ?? ""
+        let clamped = clamp_ping_count(999)
+        let log_tail = append_capped_lines("line1\nline2\n", "line3", 2)
+        let dns_spec_ok = (try { build_diag_spec(.DnsLookup { record_type: .A }, "route-server.he.net")? }).is_ok()
+
+        out.push("[4] Hardened Input & Capability Gates:\n")
+        out.push("  Membership 192.168.42.19 in /24=${chk.is_within_subnet}, DNS argv spec=$dns_spec_ok\n")
+        out.push("  Path traversal blocked=$traversal_blocked, non-HTTP URI blocked=$scheme_blocked\n")
+        out.push("  Route-server allowlist=$rs_ok, BGP CRLF blocked=$crlf_blocked, clamp=$clamped, tail=${log_tail.lines().len()}, link=`$rel_ok`\n\n")
+    }
+
+    let st = HubState.new(8)
+    st = step_hub(move st, .Navigate { route: .SubnetTool })
+    st = step_hub(move st, .Navigate { route: .BgpTool })
+    st = step_hub(move st, .GoBack)
+    st = step_hub(move st, .SpecialistAck)
+    out.push("[5] Workspace Reducer & Portable Obsidian/Notion Note Preview:\n")
+    out.push("  Back preserved forward=${st.can_go_forward()}, can_back=${st.can_go_back()}, cur_subnet=${st.current_route() == .SubnetTool}, turns=${st.nav_turns}\n")
+
+    let sample_note = render_portable_note(
+        NoteMeta {
+            title: "RFC 3021 Point-to-Point Reference",
+            category: "networking",
+            tags: ["rfc-3021", "subnetting"],
+        },
+        "<script>stripped()</script>\n\nUse `/31` (`255.255.255.254`) on point-to-point router links (`2` usable hosts).",
+    )
+    let safe_html = render_markdown_safe_html(sample_note)
+    let script_stripped = !safe_html.contains("<script>")
+    out.push("  Safe GFM HTML stripped raw <script>=$script_stripped\n")
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() == 0 || args[0] == "demo" {
+        std.sys.Stdio.write_out(run_demo_report())?
+        return 0
+    }
+    let cmd = args[0]
+    if cmd == "-h" || cmd == "--help" || cmd == "help" {
+        std.sys.Stdio.write_out(usage_text())?
+        return 0
+    }
+    if cmd == "subnet" && args.len() == 3 {
+        match try { calculate_subnet(args[1], args[2])? } {
+            .Ok(info) => {
+                std.sys.Stdio.write_out(render_subnet_report(info.clone()))?
+                std.sys.Stdio.write_out("\n")?
+                std.sys.Stdio.write_out(explain_subnet_bits(info))?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("subnet error: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "split" && args.len() == 4 {
+        let child_cidr = std.num.parse_u64(args[3].trim()) ?? 99
+        match try { split_subnet_equal(args[1], args[2], child_cidr)? } {
+            .Ok(blocks) => {
+                for b in blocks {
+                    std.sys.Stdio.write_out("${b.network_address}/${b.cidr}  usable: ${b.first_host} - ${b.last_host}  bcast: ${b.broadcast_address} (${b.usable_hosts} hosts)\n")?
+                }
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("split error: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "vlsm" && args.len() == 3 {
+        let demands = parse_vlsm_cli_specs(args[2])
+        match try { plan_vlsm(args[1], demands, true)? } {
+            .Ok(plan) => {
+                let table_md = render_vlsm_markdown_table(args[1], plan)
+                std.sys.Stdio.write_out(render_markdown_ansi(table_md, 124))?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("vlsm error: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "check" && args.len() == 3 {
+        match try { check_subnet_membership(args[1], args[2])? } {
+            .Ok(chk) => {
+                let verdict = if chk.is_within_subnet { "WITHIN" } else { "OUTSIDE" }
+                std.sys.Stdio.write_out("$verdict: ${chk.ip_address} vs ${chk.target_network_address}/${chk.target_cidr} (${chk.target_network_address} - ${chk.target_broadcast_address})\n")?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("check error: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "drill" && (args.len() == 2 || args.len() == 3) {
+        let idx = std.num.parse_u64(args[1].trim()) ?? 0
+        let d = get_practice_drill(idx)
+        if args.len() == 2 {
+            std.sys.Stdio.write_out("[Drill #${d.id + 1} - ${d.track}] ${d.title}\n${d.prompt}\n")?
+            for i in 0..d.choices.len() {
+                std.sys.Stdio.write_out("  (${i + 1}) ${d.choices[i]}\n")?
+            }
+            std.sys.Stdio.write_out("Hint: ${d.hint}\n")?
+            return 0
+        }
+        let grade = grade_practice_text(idx, args[2])
+        std.sys.Stdio.write_out("${grade.feedback}\n")?
+        return if grade.correct { 0 } else { 1 }
+    }
+    if cmd == "diag" && (args.len() == 3 || args.len() == 4) {
+        let sub = args[1]
+        let kind: DiagKind = if sub == "ping" {
+            let c = if args.len() == 4 { std.num.parse_i64(args[3]) ?? 4 } else { 4 }
+            .Ping { count: c }
+        } else if sub == "trace" {
+            .Traceroute
+        } else if sub == "dns" {
+            let rtype: DnsRecordType = if args.len() == 4 { parse_dns_record_type(args[3]) ?? .A } else { .A }
+            .DnsLookup { record_type: rtype }
+        } else {
+            .BgpQueryValidate
+        }
+        match try { execute_safe_diag(kind, args[2])? } {
+            .Ok(run_res) => {
+                std.sys.Stdio.write_out(run_res.output_text)?
+                return if run_res.succeeded { 0 } else { 1 }
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("diag blocked: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "guard-url" && args.len() == 2 {
+        match try { validate_external_url(args[1])? } {
+            .Ok(clean) => {
+                std.sys.Stdio.write_out("ALLOW: $clean\n")?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("BLOCK: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "guard-bgp" && args.len() == 3 {
+        let host_res = try { validate_route_server_host(args[1])? }
+        let cmd_res = try { validate_bgp_command(args[2])? }
+        match (host_res, cmd_res) {
+            (.Ok(h), .Ok(c)) => {
+                std.sys.Stdio.write_out("ALLOW [$h]: $c\n")?
+                return 0
+            }
+            (.Err(err), _) => {
+                std.sys.Stdio.eprintln("BLOCK HOST: ${std.text.show(err)}")
+                return 1
+            }
+            (_, .Err(err)) => {
+                std.sys.Stdio.eprintln("BLOCK CMD: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "search" && args.len() == 4 {
+        let roots = VaultRoots { docs_base: args[2].clone(), vault_base: args[3].clone() }
+        let docs = list_knowledge_docs(roots)
+        let hits = fuzzy_search_docs(docs, args[1], 15)
+        for h in hits {
+            std.sys.Stdio.write_out("${h.scoped_path}  -  ${h.title}\n")?
+        }
+        return 0
+    }
+    if cmd == "md" && args.len() == 4 {
+        let roots = VaultRoots { docs_base: args[2].clone(), vault_base: args[3].clone() }
+        match try { read_knowledge_doc(roots, args[1])? } {
+            .Ok(text) => {
+                std.sys.Stdio.write_out(render_markdown_ansi(text, 84))?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("vault error: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "md-save" && args.len() == 4 {
+        let roots = VaultRoots { docs_base: args[2].clone(), vault_base: args[3].clone() }
+        let starter_sub = try { calculate_subnet("192.168.1.10", "/24")? }
+        if args[1] == "vault/labs/demo-subnet.md" && starter_sub is .Ok(sub_info) {
+            if (try { save_subnet_lab_note(roots, sub_info)? }) is .Err(e1) {
+                std.sys.Stdio.eprintln("subnet note warning: ${std.text.show(e1)}")
+            }
+            let d0 = get_practice_drill(0)
+            let g0 = grade_practice_choice(0, d0.correct_index)
+            if (try { save_practice_lab_note(roots, d0, g0)? }) is .Err(e2) {
+                std.sys.Stdio.eprintln("drill note warning: ${std.text.show(e2)}")
+            }
+        }
+        match try { save_knowledge_doc(roots, args[1], "# Saved Note\n")? } {
+            .Ok(doc) => {
+                std.sys.Stdio.write_out("SAVED: ${doc.scoped_path} -> ${doc.full_path}\n")?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("save refused: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "bundle-dir" && args.len() == 4 {
+        let roots = VaultRoots { docs_base: args[2].clone(), vault_base: args[3].clone() }
+        match try { export_bundle_folder(roots, args[1])? } {
+            .Ok(stats) => {
+                std.sys.Stdio.write_out("EXPORTED FOLDER: ${stats.total_files} files (${stats.docs_exported} curriculum, ${stats.vault_notes_exported} vault) -> ${stats.destination}\n")?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("bundle-dir error: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "bundle-zip" && args.len() == 4 {
+        let roots = VaultRoots { docs_base: args[2].clone(), vault_base: args[3].clone() }
+        match try { export_bundle_zip_file(roots, args[1])? } {
+            .Ok(stats) => {
+                std.sys.Stdio.write_out("EXPORTED ZIP: ${stats.total_files} files (${stats.docs_exported} curriculum, ${stats.vault_notes_exported} vault) -> ${stats.destination}\n")?
+                return 0
+            }
+            .Err(err) => {
+                std.sys.Stdio.eprintln("bundle-zip error: ${std.text.show(err)}")
+                return 1
+            }
+        }
+    }
+    if cmd == "bundle-import" && args.len() == 5 {
+        let roots = VaultRoots { docs_base: args[3].clone(), vault_base: args[4].clone() }
+        let raw_zip = try { std.sys.Fs.read(args[1])? }
+        match raw_zip {
+            .Ok(bytes) => {
+                match try { import_bundle_zip_bytes(roots, args[2], bytes)? } {
+                    .Ok(n) => {
+                        std.sys.Stdio.write_out("IMPORTED: $n Markdown note(s) into vault/imported/${slugify_note_name(args[2])}/\n")?
+                        return 0
+                    }
+                    .Err(err) => {
+                        std.sys.Stdio.eprintln("import rejected: ${std.text.show(err)}")
+                        return 1
+                    }
+                }
+            }
+            .Err(io_err) => {
+                std.sys.Stdio.eprintln("failed reading zip: ${std.text.show(io_err)}")
+                return 1
+            }
+        }
+    }
+    std.sys.Stdio.eprintln(usage_text())
+    2
+}

@@ -1,5 +1,6 @@
 .blood/
 target/
+dist/
 *.o
 .DS_Store
 vault/*.md

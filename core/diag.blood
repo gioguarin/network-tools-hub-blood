@@ -1,0 +1,187 @@
+namespace net_hub
+
+pub const DIAG_TIMEOUT_NS: u64 = 8_000_000_000u64
+pub const DIAG_CAPTURE_LIMIT_BYTES: u64 = 32_768u64
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum DnsRecordType {
+    A
+    Aaaa
+    Cname
+    Mx
+    Ns
+    Txt
+    Soa
+}
+
+pub fn DnsRecordType.as_str(rt: DnsRecordType) -> str {
+    match rt {
+        .A => "A",
+        .Aaaa => "AAAA",
+        .Cname => "CNAME",
+        .Mx => "MX",
+        .Ns => "NS",
+        .Txt => "TXT",
+        .Soa => "SOA",
+    }
+}
+
+pub fn parse_dns_record_type(raw: str) -> Option<DnsRecordType> {
+    let t = raw.trim()
+    if t == "A" || t == "a" {
+        .Some(.A)
+    } else if t == "AAAA" || t == "aaaa" {
+        .Some(.Aaaa)
+    } else if t == "CNAME" || t == "cname" {
+        .Some(.Cname)
+    } else if t == "MX" || t == "mx" {
+        .Some(.Mx)
+    } else if t == "NS" || t == "ns" {
+        .Some(.Ns)
+    } else if t == "TXT" || t == "txt" {
+        .Some(.Txt)
+    } else if t == "SOA" || t == "soa" {
+        .Some(.Soa)
+    } else {
+        .None
+    }
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum DiagKind {
+    Ping { pub count: i64 }
+    Traceroute
+    DnsLookup { pub record_type: DnsRecordType }
+    BgpQueryValidate
+}
+
+@derive(Eq, Show)
+pub struct SafeCommandSpec {
+    pub program: str
+    pub args: Vec<str>
+    pub display_command: str
+    pub educational_note: str
+    pub executable_locally: bool
+}
+
+@derive(Eq, Show)
+pub struct DiagRunResult {
+    pub spec: SafeCommandSpec
+    pub succeeded: bool
+    pub truncated: bool
+    pub timed_out: bool
+    pub output_text: str
+}
+
+/// Pure zero-shell argv builder (`needs {}`). Never invokes `sh -c`; validates target host
+/// or BGP query against `guard.blood` before producing an argument vector.
+pub fn build_diag_spec(kind: DiagKind, target_input: str) -> SafeCommandSpec fails { GuardError } {
+    match kind {
+        .Ping(count) => {
+            let host = validate_host(target_input)?
+            let clamped = clamp_ping_count(count)
+            let count_str = "$clamped"
+            SafeCommandSpec {
+                program: "ping",
+                args: ["-c", count_str.clone(), host.clone()],
+                display_command: "ping -c $count_str $host",
+                educational_note: "ICMP Echo checks bidirectional L3 reachability and RTT. Remember: intermediate firewalls may drop ICMP even when TCP 443 is up.",
+                executable_locally: true,
+            }
+        }
+        .Traceroute => {
+            let host = validate_host(target_input)?
+            SafeCommandSpec {
+                program: "traceroute",
+                args: ["-m", "12", "-w", "2", host.clone()],
+                display_command: "traceroute -m 12 -w 2 $host",
+                educational_note: "Maps L3 hops via incrementing IP TTL. An intermediate `* * *` hop with clean final destination reply indicates router control-plane ICMP rate limiting, NOT transit packet loss.",
+                executable_locally: true,
+            }
+        }
+        .DnsLookup(rec) => {
+            let host = validate_host(target_input)?
+            let rtype = rec.as_str()
+            SafeCommandSpec {
+                program: "dig",
+                args: ["+noall", "+answer", "+comments", host.clone(), rtype.clone()],
+                display_command: "dig +noall +answer +comments $host $rtype",
+                educational_note: "Inspect `status:` in the DNS header (`NOERROR`, `NXDOMAIN`, `SERVFAIL`) and the record TTL (seconds remaining in recursive cache).",
+                executable_locally: true,
+            }
+        }
+        .BgpQueryValidate => {
+            let clean_cmd = validate_bgp_command(target_input)?
+            SafeCommandSpec {
+                program: "route-server.he.net",
+                args: [clean_cmd.clone()],
+                display_command: "[AS6939 route-server.he.net] > $clean_cmd",
+                educational_note: "Validated read-only Looking Glass query (`>` marks valid paths, `*` best path; compare `LocPrf`, `Metric`, and right-most origin ASN in `Path`).",
+                executable_locally: false,
+            }
+        }
+    }
+}
+
+/// Executes a validated local read-only diagnostic command with an 8s timeout and 32 KB output cap.
+pub fn execute_safe_diag(kind: DiagKind, target_input: str) -> DiagRunResult needs { std.sys.Process } fails { GuardError } {
+    let spec = build_diag_spec(kind, target_input)?
+    if !spec.executable_locally {
+        let info = "${spec.display_command}\n\n${spec.educational_note}\n\nTip: Run interactively via `telnet route-server.he.net` or https://lg.he.net/\n"
+        return DiagRunResult {
+            spec,
+            succeeded: true,
+            truncated: false,
+            timed_out: false,
+            output_text: info,
+        }
+    }
+    let cmd = std.sys.Command {
+        program: spec.program.clone(),
+        args: spec.args.clone(),
+        cwd: "",
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: DIAG_TIMEOUT_NS,
+    }
+    match try { std.sys.run_bytes(cmd, DIAG_CAPTURE_LIMIT_BYTES)? } {
+        .Ok(res) => {
+            let out_str = std.text.from_utf8_lossy(res.stdout)
+            let err_str = std.text.from_utf8_lossy(res.stderr)
+            let combined = ""
+            combined.push("$$ ${spec.display_command}\n")
+            if !out_str.trim().is_empty() {
+                combined.push(out_str)
+                if !combined.ends_with("\n") {
+                    combined.push("\n")
+                }
+            }
+            if !err_str.trim().is_empty() {
+                combined.push("[stderr]\n")
+                combined.push(err_str)
+                if !combined.ends_with("\n") {
+                    combined.push("\n")
+                }
+            }
+            if res.truncated {
+                combined.push("[output capped at 32 KiB]\n")
+            }
+            DiagRunResult {
+                spec,
+                succeeded: res.spawn.is_none() && !res.timed_out,
+                truncated: res.truncated,
+                timed_out: res.timed_out,
+                output_text: combined,
+            }
+        }
+        .Err(io_err) => {
+            DiagRunResult {
+                spec: spec.clone(),
+                succeeded: false,
+                truncated: false,
+                timed_out: true,
+                output_text: "$$ ${spec.display_command}\ndiagnostic error: ${std.text.show(io_err)}\n",
+            }
+        }
+    }
+}

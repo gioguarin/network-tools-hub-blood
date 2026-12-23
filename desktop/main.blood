@@ -1,0 +1,1435 @@
+namespace net_hub_desktop
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum ActiveSection {
+    Overview
+    SubnetLab
+    PracticeDrills
+    Diagnostics
+    Knowledge
+}
+
+@derive(Eq, Show)
+pub enum DesktopMsg {
+    SwitchSection { pub section: ActiveSection }
+    NavBack
+    NavForward
+    ToggleSidebar
+    ToggleTheme
+    DismissBanner
+
+    // Subnet & VLSM Lab
+    SetIpInput { pub value: str }
+    SetMaskInput { pub value: str }
+    SetCheckCidrInput { pub value: str }
+    SetVlsmSpecInput { pub value: str }
+    ApplySubnetPreset { pub ip: str, pub mask: str, pub check_cidr: str }
+    RecalculateSubnet
+    SaveSubnetToVault
+
+    // Practice Drills
+    SelectDrill { pub index: u64 }
+    PickDrillChoice { pub choice: u64 }
+    ToggleDrillHint
+    NextDrill
+    SaveDrillToVault
+
+    // Safe Diagnostics & BGP
+    SelectDiagTab { pub tab: u64 }
+    SetDiagTarget { pub value: str }
+    ApplyDiagPreset { pub tab: u64, pub target: str }
+    PreviewDiag
+    RunLiveDiag
+    SaveDiagToVault
+
+    // Knowledge Base & Portable Bundles
+    SetSearchQuery { pub value: str }
+    OpenDocIndex { pub index: u64 }
+    SetNewNoteTitle { pub value: str }
+    SetNewNoteBody { pub value: str }
+    SaveCustomNote
+    SetExportFolderInput { pub value: str }
+    SetExportZipInput { pub value: str }
+    ExportObsidianFolder
+    ExportNotionZip
+    RefreshDocs
+}
+
+pub struct DesktopApp {
+    pub hub: net_hub.HubState
+    pub section: ActiveSection
+    pub dark_mode: bool
+    pub status_banner: str
+    pub status_ok: bool
+
+    // Paths
+    pub roots: net_hub.VaultRoots
+    pub export_folder_path: str
+    pub export_zip_path: str
+
+    // Subnet & VLSM state
+    pub ip_input: str
+    pub mask_input: str
+    pub check_cidr_input: str
+    pub vlsm_spec_input: str
+    pub subnet_summary: str
+    pub subnet_bits_box: str
+    pub membership_badge: str
+    pub membership_ok: bool
+    pub vlsm_output: str
+    pub last_subnet: Option<net_hub.SubnetInfo>
+
+    // Practice drills state
+    pub active_drill_idx: u64
+    pub drill_solved: [bool; 8]
+    pub drill_show_hint: bool
+    pub last_grade: Option<net_hub.PracticeGrade>
+
+    // Diagnostics state
+    pub diag_tab: u64
+    pub diag_target: str
+    pub diag_command_line: str
+    pub diag_note: str
+    pub diag_output: str
+    pub diag_allowed: bool
+
+    // Knowledge base state
+    pub search_query: str
+    pub all_docs: Vec<net_hub.DocEntry>
+    pub filtered_docs: Vec<net_hub.DocEntry>
+    pub selected_doc_scoped: str
+    pub selected_doc_title: str
+    pub selected_doc_is_vault: bool
+    pub selected_doc_content: str
+    pub new_note_title: str
+    pub new_note_body: str
+}
+
+priv fn section_to_hub_route(sec: ActiveSection) -> net_hub.HubRoute {
+    match sec {
+        .Overview => .Home,
+        .SubnetLab => .SubnetTool,
+        .PracticeDrills => .Settings,
+        .Diagnostics => .BgpTool,
+        .Knowledge => .Doc { root: .Docs, slot: 0 },
+    }
+}
+
+priv fn hub_route_to_section(r: net_hub.HubRoute) -> ActiveSection {
+    match r {
+        .Home => .Overview,
+        .SubnetTool => .SubnetLab,
+        .BgpTool => .Diagnostics,
+        .Doc { .. } => .Knowledge,
+        .Settings => .PracticeDrills,
+    }
+}
+
+priv fn parse_vlsm_demands(raw: str) -> Vec<net_hub.VlsmDemand> {
+    let out: Vec<net_hub.VlsmDemand> = []
+    let items = raw.split(",")
+    for item in items {
+        let pair = item.trim().split(":")
+        if pair.len() == 2 {
+            let name = pair[0].trim()
+            let count = std.num.parse_u64(pair[1].trim()) ?? 0
+            if !name.is_empty() && count > 0 {
+                out.push(net_hub.VlsmDemand { name, required_hosts: count })
+            }
+        }
+    }
+    out
+}
+
+pub fn refresh_subnet_calculations(mut app: DesktopApp) {
+    match try { net_hub.calculate_subnet(app.ip_input, app.mask_input)? } {
+        .Ok(info) => {
+            let summary = ""
+            summary.push("Network: ${info.network_address}/${info.cidr}   |   Broadcast: ${info.broadcast_address}\n")
+            summary.push("Subnet Mask: ${info.subnet_mask}   |   Wildcard: ${info.wildcard_mask}   |   Class: ${info.ip_class}\n")
+            summary.push("Usable Range: ${info.first_host} - ${info.last_host}   (${info.usable_hosts} usable of ${info.total_hosts} total)")
+            app.subnet_summary = summary
+
+            let bits = ""
+            bits.push(net_hub.explain_subnet_bits(info.clone()))
+            bits.push("\n")
+            bits.push("IP Decimal      : ${info.ip_decimal_padded}\n")
+            bits.push("IP Binary       : ${info.ip_binary}\n")
+            bits.push("Network Decimal : ${info.network_decimal_padded}\n")
+            bits.push("Network Binary  : ${info.network_binary}\n")
+            bits.push("Mask Decimal    : ${info.subnet_mask_decimal_padded}\n")
+            bits.push("Mask Binary     : ${info.subnet_mask_binary}")
+            app.subnet_bits_box = bits
+            app.last_subnet = .Some(info)
+        }
+        .Err(err) => {
+            app.subnet_summary = "Input error: ${std.text.show(err)}"
+            app.subnet_bits_box = "Enter a valid IPv4 address (e.g. 192.168.10.130) and CIDR or mask (e.g. /26 or 255.255.255.192)."
+            app.last_subnet = .None
+        }
+    }
+
+    match try { net_hub.check_subnet_membership(app.ip_input, app.check_cidr_input)? } {
+        .Ok(chk) => {
+            app.membership_ok = chk.is_within_subnet
+            if chk.is_within_subnet {
+                app.membership_badge = "WITHIN ${chk.target_network_address}/${chk.target_cidr} (${chk.target_network_address}..${chk.target_broadcast_address})"
+            } else {
+                app.membership_badge = "OUTSIDE ${chk.target_network_address}/${chk.target_cidr} (${chk.target_network_address}..${chk.target_broadcast_address})"
+            }
+        }
+        .Err(err) => {
+            app.membership_ok = false
+            app.membership_badge = "Target CIDR check invalid: ${std.text.show(err)}"
+        }
+    }
+
+    let parent_cidr = if app.last_subnet is .Some(sub) {
+        "${sub.network_address}/${sub.cidr}"
+    } else {
+        "10.20.0.0/24"
+    }
+    let demands = parse_vlsm_demands(app.vlsm_spec_input)
+    match try { net_hub.plan_vlsm(parent_cidr, demands, true)? } {
+        .Ok(plan) => {
+            let table = "Parent Block: $parent_cidr (sorted largest-to-smallest)\n"
+            table.push("--------------------------------------------------------------------------------\n")
+            for row in plan {
+                table.push("${row.name} (need ${row.required_hosts}) -> ${row.network_address}/${row.cidr} (${row.subnet_mask}) | usable ${row.first_host}..${row.last_host} (cap ${row.usable_hosts})\n")
+            }
+            app.vlsm_output = table
+        }
+        .Err(err) => {
+            app.vlsm_output = "VLSM plan for $parent_cidr: ${std.text.show(err)}\n(Tip: use a larger parent prefix such as /23 or /24 when allocating larger VLANs.)"
+        }
+    }
+}
+
+priv fn active_diag_kind(tab: u64) -> net_hub.DiagKind {
+    if tab == 0 {
+        .DnsLookup { record_type: .A }
+    } else if tab == 1 {
+        .Ping { count: 3 }
+    } else if tab == 2 {
+        .Traceroute
+    } else {
+        .BgpQueryValidate
+    }
+}
+
+pub fn refresh_diag_preview(mut app: DesktopApp) {
+    if app.diag_tab == 4 {
+        match try { net_hub.validate_external_url(app.diag_target)? } {
+            .Ok(clean) => {
+                app.diag_allowed = true
+                app.diag_command_line = "ALLOW external URL: $clean"
+                app.diag_note = "Strictly permits http:// and https:// with validated RFC-1123/IP host; blocks file://, smb://, ms-msdt:, and javascript:."
+            }
+            .Err(err) => {
+                app.diag_allowed = false
+                app.diag_command_line = "BLOCKED URL: ${std.text.show(err)}"
+                app.diag_note = "Dangerous or malformed URI scheme rejected before reaching OS handler."
+            }
+        }
+        return
+    }
+    let kind = active_diag_kind(app.diag_tab)
+    match try { net_hub.build_diag_spec(kind, app.diag_target)? } {
+        .Ok(spec) => {
+            app.diag_allowed = true
+            app.diag_command_line = "Validated argv: ${spec.display_command}"
+            app.diag_note = spec.educational_note
+        }
+        .Err(err) => {
+            app.diag_allowed = false
+            app.diag_command_line = "BLOCKED by Guard: ${std.text.show(err)}"
+            app.diag_note = "Guard blocked control/CRLF bytes, leading `-` option injection, or unapproved route-server command."
+        }
+    }
+}
+
+pub fn apply_search_filter(mut app: DesktopApp) {
+    app.filtered_docs = net_hub.fuzzy_search_docs(app.all_docs, app.search_query, 32)
+}
+
+pub fn DesktopApp.new_pure(roots: net_hub.VaultRoots, export_dir: str, export_zip: str) -> DesktopApp {
+    let app = DesktopApp {
+        hub: net_hub.HubState.new(32),
+        section: .Overview,
+        dark_mode: true,
+        status_banner: "",
+        status_ok: true,
+        roots: roots.clone(),
+        export_folder_path: export_dir.clone(),
+        export_zip_path: export_zip.clone(),
+        ip_input: "192.168.10.130",
+        mask_input: "/26",
+        check_cidr_input: "192.168.10.128/26",
+        vlsm_spec_input: "Engineering:28,Voice:12,Management:6,CoreP2P:2",
+        subnet_summary: "",
+        subnet_bits_box: "",
+        membership_badge: "",
+        membership_ok: true,
+        vlsm_output: "",
+        last_subnet: .None,
+        active_drill_idx: 0,
+        drill_solved: [false, false, false, false, false, false, false, false],
+        drill_show_hint: false,
+        last_grade: .None,
+        diag_tab: 0,
+        diag_target: "route-server.he.net",
+        diag_command_line: "",
+        diag_note: "",
+        diag_output: "Click 'Validate Command' or 'Run Bounded Diagnostic' to inspect live output here.",
+        diag_allowed: true,
+        search_query: "",
+        all_docs: [],
+        filtered_docs: [],
+        selected_doc_scoped: "docs/START_HERE.md",
+        selected_doc_title: "Start Here - Network Tools Hub & Portable Study Workflow",
+        selected_doc_is_vault: false,
+        selected_doc_content: "# Start Here\n\nSelect any curriculum guide or vault note in the sidebar.",
+        new_note_title: "BGP Peering Checklist",
+        new_note_body: "Verify RPKI ROA state, prefix limits, and MD5/TCP-AO session auth before turning up eBGP.",
+    }
+    refresh_subnet_calculations(mut app)
+    refresh_diag_preview(mut app)
+    app
+}
+
+/// Pure state transitions (`needs {}`) so headless UI tests run deterministically with zero I/O.
+pub fn step_desktop_pure(mut app: DesktopApp, move msg: DesktopMsg) -> bool {
+    match msg {
+        .SwitchSection { section } => {
+            app.section = section
+            app.hub = net_hub.step_hub(move app.hub.clone(), .Navigate { route: section_to_hub_route(section) })
+            true
+        }
+        .NavBack => {
+            app.hub = net_hub.step_hub(move app.hub.clone(), .GoBack)
+            app.section = hub_route_to_section(app.hub.current_route())
+            true
+        }
+        .NavForward => {
+            app.hub = net_hub.step_hub(move app.hub.clone(), .GoForward)
+            app.section = hub_route_to_section(app.hub.current_route())
+            true
+        }
+        .ToggleSidebar => {
+            app.hub = net_hub.step_hub(move app.hub.clone(), .ToggleSidebar)
+            true
+        }
+        .ToggleTheme => {
+            app.dark_mode = !app.dark_mode
+            let next_th: net_hub.Theme = if app.dark_mode { .Dark } else { .Light }
+            app.hub = net_hub.step_hub(move app.hub.clone(), .SetTheme { theme: next_th })
+            true
+        }
+        .DismissBanner => {
+            app.status_banner = ""
+            true
+        }
+        .SetIpInput { value } => {
+            app.ip_input = value
+            refresh_subnet_calculations(mut app)
+            true
+        }
+        .SetMaskInput { value } => {
+            app.mask_input = value
+            refresh_subnet_calculations(mut app)
+            true
+        }
+        .SetCheckCidrInput { value } => {
+            app.check_cidr_input = value
+            refresh_subnet_calculations(mut app)
+            true
+        }
+        .SetVlsmSpecInput { value } => {
+            app.vlsm_spec_input = value
+            refresh_subnet_calculations(mut app)
+            true
+        }
+        .ApplySubnetPreset { ip, mask, check_cidr } => {
+            app.ip_input = ip
+            app.mask_input = mask
+            app.check_cidr_input = check_cidr
+            refresh_subnet_calculations(mut app)
+            true
+        }
+        .RecalculateSubnet => {
+            refresh_subnet_calculations(mut app)
+            true
+        }
+        .SelectDrill { index } => {
+            app.active_drill_idx = index % net_hub.PRACTICE_DRILL_COUNT
+            app.drill_show_hint = false
+            app.last_grade = .None
+            true
+        }
+        .PickDrillChoice { choice } => {
+            let grade = net_hub.grade_practice_choice(app.active_drill_idx, choice)
+            if grade.correct && app.active_drill_idx < 8 {
+                app.drill_solved[app.active_drill_idx] = true
+            }
+            app.last_grade = .Some(grade)
+            true
+        }
+        .ToggleDrillHint => {
+            app.drill_show_hint = !app.drill_show_hint
+            true
+        }
+        .NextDrill => {
+            app.active_drill_idx = (app.active_drill_idx + 1) % net_hub.PRACTICE_DRILL_COUNT
+            app.drill_show_hint = false
+            app.last_grade = .None
+            true
+        }
+        .SelectDiagTab { tab } => {
+            app.diag_tab = tab
+            if tab == 3 && !app.diag_target.starts_with("show ") && app.diag_target != "?" {
+                app.diag_target = "show ip bgp 1.1.1.0/24"
+            } else if tab == 4 && !app.diag_target.contains(":") {
+                app.diag_target = "https://lg.he.net/"
+            } else if tab <= 2 && (app.diag_target.starts_with("show ") || app.diag_target.contains("://")) {
+                app.diag_target = "route-server.he.net"
+            }
+            refresh_diag_preview(mut app)
+            true
+        }
+        .SetDiagTarget { value } => {
+            app.diag_target = value
+            refresh_diag_preview(mut app)
+            true
+        }
+        .ApplyDiagPreset { tab, target } => {
+            app.diag_tab = tab
+            app.diag_target = target
+            refresh_diag_preview(mut app)
+            app.diag_output = "${app.diag_command_line}\n\n${app.diag_note}"
+            true
+        }
+        .PreviewDiag => {
+            refresh_diag_preview(mut app)
+            app.diag_output = "${app.diag_command_line}\n\n${app.diag_note}"
+            true
+        }
+        .SetSearchQuery { value } => {
+            app.search_query = value
+            apply_search_filter(mut app)
+            true
+        }
+        .SetNewNoteTitle { value } => {
+            app.new_note_title = value
+            true
+        }
+        .SetNewNoteBody { value } => {
+            app.new_note_body = value
+            true
+        }
+        .SetExportFolderInput { value } => {
+            app.export_folder_path = value
+            true
+        }
+        .SetExportZipInput { value } => {
+            app.export_zip_path = value
+            true
+        }
+        _ => false,
+    }
+}
+
+priv fn reload_docs_from_disk(mut app: DesktopApp) needs { std.sys.Fs } {
+    app.all_docs = net_hub.list_knowledge_docs(app.roots.clone())
+    apply_search_filter(mut app)
+    if (try { net_hub.read_knowledge_doc(app.roots.clone(), app.selected_doc_scoped)? }) is .Ok(content) {
+        app.selected_doc_content = content
+    } else if !app.all_docs.is_empty() {
+        let first = app.all_docs[0].clone()
+        app.selected_doc_scoped = first.scoped_path.clone()
+        app.selected_doc_title = first.title
+        app.selected_doc_is_vault = first.root is .Vault
+        app.selected_doc_content = net_hub.read_knowledge_doc(app.roots.clone(), first.scoped_path) ?? ""
+    }
+}
+
+priv fn handle_desktop_msg(
+    mut app: DesktopApp,
+    move msg: DesktopMsg,
+    move cmds: ui.Cmds<DesktopMsg>,
+) -> ui.Cmds<DesktopMsg> needs { std.sys.Fs, std.sys.Process } {
+    if step_desktop_pure(mut app, msg.clone()) {
+        return cmds
+    }
+    match msg {
+        .SaveSubnetToVault => {
+            if app.last_subnet is .Some(info) {
+                match try { net_hub.save_subnet_lab_note(app.roots.clone(), info)? } {
+                    .Ok(doc) => {
+                        reload_docs_from_disk(mut app)
+                        app.status_ok = true
+                        app.status_banner = "Saved portable lab note: ${doc.scoped_path}"
+                    }
+                    .Err(err) => {
+                        app.status_ok = false
+                        app.status_banner = "Could not save lab note: ${std.text.show(err)}"
+                    }
+                }
+            } else {
+                app.status_ok = false
+                app.status_banner = "Fix IPv4 / mask input before saving a subnet lab note."
+            }
+        }
+        .SaveDrillToVault => {
+            let drill = net_hub.get_practice_drill(app.active_drill_idx)
+            let grade = match app.last_grade.clone() {
+                .Some(g) => g,
+                .None => net_hub.grade_practice_choice(app.active_drill_idx, drill.correct_index),
+            }
+            match try { net_hub.save_practice_lab_note(app.roots.clone(), drill, grade)? } {
+                .Ok(doc) => {
+                    reload_docs_from_disk(mut app)
+                    app.status_ok = true
+                    app.status_banner = "Saved worked drill note: ${doc.scoped_path}"
+                }
+                .Err(err) => {
+                    app.status_ok = false
+                    app.status_banner = "Could not save drill note: ${std.text.show(err)}"
+                }
+            }
+        }
+        .RunLiveDiag => {
+            refresh_diag_preview(mut app)
+            if !app.diag_allowed {
+                app.diag_output = "${app.diag_command_line}\n\nExecution prevented by input security guard."
+                return cmds
+            }
+            if app.diag_tab == 4 {
+                app.diag_output = "${app.diag_command_line}\n\n${app.diag_note}"
+                return cmds
+            }
+            let kind = active_diag_kind(app.diag_tab)
+            match try { net_hub.execute_safe_diag(kind, app.diag_target)? } {
+                .Ok(res) => {
+                    app.diag_output = "${res.output_text}\nTip: ${res.spec.educational_note}"
+                    app.status_ok = res.succeeded
+                    app.status_banner = "Completed bounded diagnostic: ${res.spec.display_command}"
+                }
+                .Err(err) => {
+                    app.diag_output = "Blocked by Guard: ${std.text.show(err)}"
+                    app.status_ok = false
+                    app.status_banner = "Diagnostic blocked by input guard."
+                }
+            }
+        }
+        .SaveDiagToVault => {
+            let slug = net_hub.slugify_note_name("diag-${app.diag_target}")
+            let scoped = "vault/diagnostics/$slug.md"
+            let md = net_hub.render_portable_note(
+                net_hub.NoteMeta {
+                    title: "Diagnostic Capture - ${app.diag_target}",
+                    category: "diagnostics",
+                    tags: ["networking", "diagnostics", "lab"],
+                },
+                "Command status: `${app.diag_command_line}`\n\n```text\n${app.diag_output}\n```",
+            )
+            match try { net_hub.save_knowledge_doc(app.roots.clone(), scoped, md)? } {
+                .Ok(doc) => {
+                    reload_docs_from_disk(mut app)
+                    app.status_ok = true
+                    app.status_banner = "Saved diagnostic capture: ${doc.scoped_path}"
+                }
+                .Err(err) => {
+                    app.status_ok = false
+                    app.status_banner = "Save failed: ${std.text.show(err)}"
+                }
+            }
+        }
+        .OpenDocIndex { index } => {
+            if index < app.filtered_docs.len() {
+                let picked = app.filtered_docs[index].clone()
+                if (try { net_hub.read_knowledge_doc(app.roots, picked.scoped_path)? }) is .Ok(text) {
+                    app.selected_doc_scoped = picked.scoped_path
+                    app.selected_doc_title = picked.title
+                    app.selected_doc_is_vault = picked.root is .Vault
+                    app.selected_doc_content = text
+                }
+            }
+        }
+        .SaveCustomNote => {
+            let slug = net_hub.slugify_note_name(app.new_note_title)
+            let scoped = "vault/notes/$slug.md"
+            let md = net_hub.render_portable_note(
+                net_hub.NoteMeta {
+                    title: app.new_note_title.clone(),
+                    category: "study-notes",
+                    tags: ["networking", "personal-note"],
+                },
+                app.new_note_body.clone(),
+            )
+            match try { net_hub.save_knowledge_doc(app.roots.clone(), scoped, md)? } {
+                .Ok(doc) => {
+                    reload_docs_from_disk(mut app)
+                    app.selected_doc_scoped = doc.scoped_path.clone()
+                    app.selected_doc_title = app.new_note_title.clone()
+                    app.selected_doc_is_vault = true
+                    app.selected_doc_content = md
+                    app.status_ok = true
+                    app.status_banner = "Saved portable Markdown note: ${doc.scoped_path}"
+                }
+                .Err(err) => {
+                    app.status_ok = false
+                    app.status_banner = "Could not save note: ${std.text.show(err)}"
+                }
+            }
+        }
+        .ExportObsidianFolder => {
+            match try { net_hub.export_bundle_folder(app.roots.clone(), app.export_folder_path)? } {
+                .Ok(stats) => {
+                    app.status_ok = true
+                    app.status_banner = "Exported Obsidian Vault (${stats.total_files} files) -> ${stats.destination}"
+                }
+                .Err(err) => {
+                    app.status_ok = false
+                    app.status_banner = "Obsidian folder export failed: ${std.text.show(err)}"
+                }
+            }
+        }
+        .ExportNotionZip => {
+            match try { net_hub.export_bundle_zip_file(app.roots.clone(), app.export_zip_path)? } {
+                .Ok(stats) => {
+                    app.status_ok = true
+                    app.status_banner = "Exported Notion & Shareable ZIP (${stats.total_files} files) -> ${stats.destination}"
+                }
+                .Err(err) => {
+                    app.status_ok = false
+                    app.status_banner = "ZIP bundle export failed: ${std.text.show(err)}"
+                }
+            }
+        }
+        .RefreshDocs => {
+            reload_docs_from_disk(mut app)
+            app.status_ok = true
+            app.status_banner = "Reloaded ${app.all_docs.len()} Markdown documents from docs/ and vault/."
+        }
+        _ => {}
+    }
+    cmds
+}
+
+priv fn tok_theme(dark: bool) -> ui.tokens.Theme {
+    if dark { .Dark } else { .Light }
+}
+
+priv fn solved_drill_count(s: DesktopApp) -> u64 {
+    let n: u64 = 0
+    for ok in s.drill_solved {
+        if ok { n += 1 }
+    }
+    n
+}
+
+priv fn section_label(sec: ActiveSection) -> str {
+    match sec {
+        .Overview => "Overview & Learning Path",
+        .SubnetLab => "Subnet & VLSM Lab",
+        .PracticeDrills => "Interactive Practice Drills",
+        .Diagnostics => "Safe Diagnostics & Looking Glass",
+        .Knowledge => "Knowledge Base & Portable Bundles",
+    }
+}
+
+priv fn draw_nav_item(
+    mut v: ui.View<DesktopMsg>,
+    key: str,
+    label: str,
+    active: bool,
+    t: ui.Theme,
+    msg: DesktopMsg,
+) {
+    let bg_col = if active { t.accent.with_alpha(0.18) } else { ui.Color.clear() }
+    let border_col = if active { t.accent } else { ui.Color.clear() }
+    let txt_col = if active { t.text } else { t.muted }
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 9.0),
+        radius: 8.0,
+        bg: .Some(bg_col),
+        hover_bg: .Some(t.surface),
+        border_w: if active { 1.0 } else { 0.0 },
+        border: .Some(border_col),
+    })
+    let lbl_st = v.style(ui.Style {
+        color: .Some(txt_col),
+        font: ui.Font.sized(13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }),
+    })
+    v.row(key, ui.Box { style: row_st, align: .Center }) { mut v =>
+        v.on_click(msg.clone())
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+priv fn draw_sidebar_panel(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
+    let side_st = v.style(ui.Style {
+        pad: ui.Insets.all(14.0),
+        bg: .Some(t.surface),
+        border_w: 1.0,
+        border: .Some(t.border),
+    })
+    let hdr_st = v.style(ui.Style {
+        color: .Some(t.muted),
+        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD),
+    })
+    let item_txt = v.style(ui.Style {
+        color: .Some(t.text),
+        font: ui.Font.sized(12.5, ui.FACE_REGULAR),
+    })
+    let sub_txt = v.style(ui.Style {
+        color: .Some(t.muted),
+        font: ui.Font.sized(11.0, ui.FACE_MONO),
+    })
+    let card_item = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 8.0),
+        radius: 7.0,
+        bg: .Some(t.bg),
+        hover_bg: .Some(t.accent.with_alpha(0.14)),
+        border_w: 1.0,
+        border: .Some(t.border),
+    })
+
+    v.col("context_sidebar", ui.Box { w: .Fixed(264.0), h: .Fill, gap: 10.0, style: side_st }) { mut v =>
+        match s.section {
+            .SubnetLab => {
+                v.text("shdr", "QUICK SUBNET PRESETS", hdr_st)
+                v.scroll("preset_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    let presets: [(str, str, str, str); 6] = [
+                        ("Standard /24 User VLAN", "192.168.1.45", "/24", "192.168.1.0/24"),
+                        ("Campus Voice /26 Block", "192.168.10.130", "/26", "192.168.10.128/26"),
+                        ("DMZ Cluster /28", "172.16.40.77", "255.255.255.240", "172.16.40.64/28"),
+                        ("RFC 3021 /31 Router P2P", "10.20.30.41", "/31", "10.20.30.40/31"),
+                        ("Legacy /30 WAN Handoff", "10.0.50.2", "/30", "10.0.50.0/30"),
+                        ("Router Loopback /32", "10.255.255.1", "/32", "10.255.255.1/32"),
+                    ]
+                    for i in 0..6u64 {
+                        let p = presets[i]
+                        let p_lbl = p.0.clone()
+                        let p_ip = p.1.clone()
+                        let p_mask = p.2.clone()
+                        let p_chk = p.3.clone()
+                        let p_sub = "$p_ip $p_mask"
+                        v.col("pre_$i", ui.Box { gap: 3.0, style: card_item }) { mut v =>
+                            v.on_click(.ApplySubnetPreset { ip: p_ip, mask: p_mask, check_cidr: p_chk })
+                            v.text("t", p_lbl, item_txt)
+                            v.text("s", p_sub, sub_txt)
+                        }
+                    }
+                }
+            }
+            .PracticeDrills => {
+                v.text("dhdr", "PRACTICE SCENARIOS (8)", hdr_st)
+                v.scroll("drill_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    for i in 0..net_hub.PRACTICE_DRILL_COUNT {
+                        let d = net_hub.get_practice_drill(i)
+                        let active = s.active_drill_idx == i
+                        let done = s.drill_solved[i]
+                        let row_style = if active {
+                            v.style(ui.Style {
+                                pad: ui.Insets.xy(10.0, 8.0),
+                                radius: 7.0,
+                                bg: .Some(t.accent.with_alpha(0.16)),
+                                border_w: 1.0,
+                                border: .Some(t.accent),
+                            })
+                        } else {
+                            card_item
+                        }
+                        v.col("dr_nav_$i", ui.Box { gap: 4.0, style: row_style }) { mut v =>
+                            v.on_click(.SelectDrill { index: i })
+                            v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                                v.text("num", "#${i + 1} ${d.track}", sub_txt)
+                                v.space()
+                                if done {
+                                    ui.kit.badge(mut v, "b", "Solved", .Ok, kth)
+                                }
+                            }
+                            v.text("ttl", d.title, item_txt)
+                        }
+                    }
+                }
+            }
+            .Diagnostics => {
+                v.text("ghdr", "SAFE DIAGNOSTIC PRESETS", hdr_st)
+                v.scroll("diag_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    let items: [(str, u64, str); 6] = [
+                        ("DNS A: route-server.he.net", 0, "route-server.he.net"),
+                        ("Ping: 1.1.1.1 (3 packets)", 1, "1.1.1.1"),
+                        ("BGP: show ip bgp 1.1.1.0/24", 3, "show ip bgp 1.1.1.0/24"),
+                        ("BGP: show ip bgp summary", 3, "show ip bgp summary"),
+                        ("Guard Demo: Block CRLF Smuggling", 3, "show ip bgp 1.1.1.1\nconfigure terminal"),
+                        ("Guard Demo: Block file:// URI", 4, "file:///etc/passwd"),
+                    ]
+                    for i in 0..6u64 {
+                        let it = items[i]
+                        let it_lbl = it.0.clone()
+                        let it_tab = it.1
+                        let it_target = it.2.clone()
+                        let it_disp = it_target.replace("\n", "\\n")
+                        v.col("dg_$i", ui.Box { gap: 3.0, style: card_item }) { mut v =>
+                            v.on_click(.ApplyDiagPreset { tab: it_tab, target: it_target })
+                            v.text("t", it_lbl, item_txt)
+                            v.text("s", it_disp, sub_txt)
+                        }
+                    }
+                }
+            }
+            .Overview | .Knowledge => {
+                v.text("khdr", "KNOWLEDGE EXPLORER (FUZZY)", hdr_st)
+                v.field(
+                    "kb_search",
+                    "Filter guides & vault (e.g. bgp, vlsm, 3021)",
+                    s.search_query,
+                    ui.FieldSpec { h: .Fixed(32.0) },
+                    { move q => DesktopMsg.SetSearchQuery { value: move q } },
+                )
+                v.scroll("kb_tree", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    if s.filtered_docs.is_empty() {
+                        v.text("empty_kb", "No matching Markdown guides.", sub_txt)
+                    }
+                    for i in 0..s.filtered_docs.len() {
+                        let doc = s.filtered_docs[i]
+                        let is_sel = doc.scoped_path == s.selected_doc_scoped
+                        let st_box = if is_sel {
+                            v.style(ui.Style {
+                                pad: ui.Insets.xy(10.0, 8.0),
+                                radius: 7.0,
+                                bg: .Some(t.accent.with_alpha(0.16)),
+                                border_w: 1.0,
+                                border: .Some(t.accent),
+                            })
+                        } else {
+                            card_item
+                        }
+                        v.col("doc_row_$i", ui.Box { gap: 3.0, style: st_box }) { mut v =>
+                            v.on_click(.OpenDocIndex { index: i })
+                            v.row("meta", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                                let tag_lbl = if doc.root is .Vault { "MY VAULT" } else { "CURRICULUM" }
+                                let tone: ui.kit.BadgeTone = if doc.root is .Vault { .Accent } else { .Neutral }
+                                ui.kit.badge(mut v, "tag", tag_lbl, tone, kth)
+                            }
+                            v.text("dt", doc.title, item_txt)
+                            v.text("dp", doc.scoped_path, sub_txt)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_overview_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(22.0, ui.FACE_BOLD) })
+    let body = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.5, ui.FACE_REGULAR) })
+    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+
+    v.text("hero_title", "Network Administration & Diagnostics Workbench", h1)
+    v.text(
+        "hero_sub",
+        "Native Apple Silicon Blood v0.0.19 desktop environment with zero Electron overhead, capability-isolated tools, and 100% portable Markdown study bundles for Obsidian and Notion.",
+        body,
+    )
+
+    v.row("quick_actions_row1", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("qa_subnet", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            ui.kit.card_titled(
+                mut v,
+                "card_sub",
+                "1. Subnet & VLSM Lab",
+                "RFC 3021 /31, aligned binary bit boundaries, CIDR checker, and non-overlapping VLSM planner.",
+                .Elevated,
+                kth,
+            ) { mut v =>
+                ui.kit.button(mut v, "go_sub", "Open Subnet & VLSM Lab", primary_btn, kth, .SwitchSection { section: .SubnetLab })
+            }
+        }
+        v.col("qa_drills", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            ui.kit.card_titled(
+                mut v,
+                "card_drl",
+                "2. Interactive Practice Drills",
+                "8 hands-on troubleshooting labs: magic-number subnetting, VLAN gateway mismatches, LPM traps, and BGP.",
+                .Elevated,
+                kth,
+            ) { mut v =>
+                ui.kit.button(mut v, "go_drl", "Start Practice Drills (${solved_drill_count(s)}/8)", primary_btn, kth, .SwitchSection { section: .PracticeDrills })
+            }
+        }
+    }
+
+    v.row("quick_actions_row2", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("qa_diag", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            ui.kit.card_titled(
+                mut v,
+                "card_dg",
+                "3. Safe Diagnostics & Looking Glass",
+                "Zero-shell argv DNS/Ping/Traceroute runner + AS6939 BGP route-server query & URI scheme guard.",
+                .Elevated,
+                kth,
+            ) { mut v =>
+                ui.kit.button(mut v, "go_dg", "Open Diagnostics & BGP", sec_btn, kth, .SwitchSection { section: .Diagnostics })
+            }
+        }
+        v.col("qa_kb", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            ui.kit.card_titled(
+                mut v,
+                "card_kb",
+                "4. Portable Knowledge Bundles",
+                "Read the 10-guide curriculum, save lab notes into vault/, and export straight to Obsidian or Notion.",
+                .Elevated,
+                kth,
+            ) { mut v =>
+                ui.kit.button(mut v, "go_kb", "Browse Curriculum & Export", sec_btn, kth, .SwitchSection { section: .Knowledge })
+            }
+        }
+    }
+
+    ui.kit.card_titled(
+        mut v,
+        "card_paths",
+        "Portable Markdown Storage & Bundle Paths",
+        "Every note is standard UTF-8 Markdown with YAML frontmatter and relative links - zero vendor lock-in.",
+        .Outlined,
+        kth,
+    ) { mut v =>
+        v.col("p_rows", ui.Box { gap: 6.0 }) { mut v =>
+            v.text("p1", "Curriculum (Read-Only) : ${s.roots.docs_base}", mono)
+            v.text("p2", "Personal Lab Vault     : ${s.roots.vault_base}", mono)
+            v.text("p3", "Obsidian Folder Target : ${s.export_folder_path}", mono)
+            v.text("p4", "Notion .zip Target     : ${s.export_zip_path}", mono)
+            v.row("exp_btns", ui.Box { gap: 10.0 }) { mut v =>
+                ui.kit.button(mut v, "ov_exp_dir", "Export Obsidian Folder Now", primary_btn, kth, .ExportObsidianFolder)
+                ui.kit.button(mut v, "ov_exp_zip", "Export Notion .zip Bundle", sec_btn, kth, .ExportNotionZip)
+            }
+        }
+    }
+}
+
+priv fn draw_subnet_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
+    let lbl = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
+    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_MONO) })
+    let code_box = v.style(ui.Style {
+        pad: ui.Insets.all(12.0),
+        radius: 8.0,
+        bg: .Some(t.bg),
+        border_w: 1.0,
+        border: .Some(t.border),
+    })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+
+    v.row("sub_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        v.text("t", "Subnet Calculator, Bit-Boundary Explainer & VLSM Planner", h1)
+        v.space()
+        ui.kit.button(mut v, "save_sub_vault", "Save Calculation to My Vault", primary_btn, kth, .SaveSubnetToVault)
+    }
+
+    ui.kit.card_titled(
+        mut v,
+        "sub_inputs",
+        "IPv4, Prefix / Dotted Mask & CIDR Membership Check",
+        "Supports /0../32, RFC 3021 /31 point-to-point links, and contiguous dotted masks.",
+        .Elevated,
+        kth,
+    ) { mut v =>
+        v.col("in_col", ui.Box { gap: 10.0 }) { mut v =>
+            v.row("r1", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.col("c1", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("l1", "IPv4 Address", lbl)
+                    v.field("f_ip", "e.g. 192.168.10.130", s.ip_input, ui.FieldSpec { h: .Fixed(34.0) }, { move val => DesktopMsg.SetIpInput { value: move val } })
+                }
+                v.col("c2", ui.Box { w: .Fixed(200.0), gap: 4.0 }) { mut v =>
+                    v.text("l2", "CIDR or Subnet Mask", lbl)
+                    v.field("f_mask", "/26 or 255.255.255.192", s.mask_input, ui.FieldSpec { h: .Fixed(34.0) }, { move val => DesktopMsg.SetMaskInput { value: move val } })
+                }
+                v.col("c3", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("l3", "Check Membership Against Target CIDR", lbl)
+                    v.field("f_chk", "e.g. 192.168.10.128/26", s.check_cidr_input, ui.FieldSpec { h: .Fixed(34.0) }, { move val => DesktopMsg.SetCheckCidrInput { value: move val } })
+                }
+            }
+            v.row("r2", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                let tone: ui.kit.BadgeTone = if s.membership_ok { .Ok } else { .Warn }
+                ui.kit.badge(mut v, "mem_b", s.membership_badge, tone, kth)
+                v.space()
+                ui.kit.button(mut v, "recalc", "Recalculate", sec_btn, kth, .RecalculateSubnet)
+            }
+            v.col("sum_box", ui.Box { style: code_box }) { mut v =>
+                v.text("sum_txt", s.subnet_summary, mono)
+            }
+        }
+    }
+
+    ui.kit.card_titled(
+        mut v,
+        "sub_binary_card",
+        "Aligned Binary Octets & Hand-Calculation Breakdown",
+        "Learn why the address lands in this block: N = Network bit, H = Host bit, | = CIDR prefix boundary.",
+        .Outlined,
+        kth,
+    ) { mut v =>
+        v.col("bin_box", ui.Box { style: code_box }) { mut v =>
+            for line in s.subnet_bits_box.lines() {
+                v.text("bl", line, mono)
+            }
+        }
+    }
+
+    ui.kit.card_titled(
+        mut v,
+        "vlsm_card",
+        "VLSM Non-Overlapping Multi-VLAN Planner",
+        "Enter comma-separated Name:Hosts demands; planner automatically sorts largest-first to prevent alignment holes.",
+        .Outlined,
+        kth,
+    ) { mut v =>
+        v.col("v_col", ui.Box { gap: 8.0 }) { mut v =>
+            v.field(
+                "f_vlsm",
+                "Engineering:50,Voice:25,Management:10,CoreP2P:2",
+                s.vlsm_spec_input,
+                ui.FieldSpec { h: .Fixed(34.0) },
+                { move val => DesktopMsg.SetVlsmSpecInput { value: move val } },
+            )
+            v.col("vlsm_box", ui.Box { style: code_box, gap: 3.0 }) { mut v =>
+                for line in s.vlsm_output.lines() {
+                    v.text("vl", line, mono)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_drills_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
+    let prompt_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.5, ui.FACE_MEDIUM) })
+    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_MONO) })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    let choice_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 8.0, fill: true }
+
+    let drill = net_hub.get_practice_drill(s.active_drill_idx)
+    let solved = solved_drill_count(s)
+    let ratio: f32 = solved.to_f32() / 8.0
+
+    v.row("dr_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        v.text("t", "Interactive Network Admin Practice Drills", h1)
+        ui.kit.badge(mut v, "prog_b", "$solved / 8 Mastered", if solved == 8 { .Ok } else { .Accent }, kth)
+        v.space()
+        ui.kit.button(mut v, "save_drl_vault", "Save Worked Solution to Vault", sec_btn, kth, .SaveDrillToVault)
+        ui.kit.button(mut v, "next_drl", "Next Drill ->", primary_btn, kth, .NextDrill)
+    }
+
+    ui.kit.progress_bar(mut v, "dr_prog", ratio, 420.0, kth)
+
+    ui.kit.card_titled(
+        mut v,
+        "drill_card",
+        "Scenario #${drill.id + 1}: ${drill.title}",
+        "Track: ${drill.track}",
+        .Elevated,
+        kth,
+    ) { mut v =>
+        v.col("d_body", ui.Box { gap: 12.0 }) { mut v =>
+            v.text("q", drill.prompt, prompt_st)
+            v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
+                for i in 0..drill.choices.len() {
+                    let letter = if i == 0 { "A" } else if i == 1 { "B" } else if i == 2 { "C" } else { "D" }
+                    ui.kit.button(
+                        mut v,
+                        "ch_$i",
+                        "($letter)  ${drill.choices[i]}",
+                        choice_btn,
+                        kth,
+                        .PickDrillChoice { choice: i },
+                    )
+                }
+            }
+            v.row("hint_row", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                let h_lbl = if s.drill_show_hint { "Hide Hint" } else { "Need a Hint?" }
+                ui.kit.button(mut v, "tog_hint", h_lbl, sec_btn, kth, .ToggleDrillHint)
+            }
+            if s.drill_show_hint {
+                ui.kit.callout(mut v, "hint_box", .Info, "Tactical Hint", drill.hint, kth)
+            }
+        }
+    }
+
+    if s.last_grade is .Some(grade) {
+        let tone: ui.kit.FeedbackTone = if grade.correct { .Ok } else { .Warn }
+        let heading = if grade.correct {
+            "Correct - ${grade.submitted}"
+        } else {
+            "Review Needed - You picked '${grade.submitted}' (Expected '${grade.expected}')"
+        }
+        ui.kit.callout(mut v, "grade_callout", tone, heading, "Step-by-step derivation below:", kth)
+        ui.kit.card_titled(mut v, "worked_card", "Worked Binary & Routing Explanation", "Save to your vault for spaced-repetition study.", .Outlined, kth) { mut v =>
+            v.col("wk_lines", ui.Box { gap: 4.0 }) { mut v =>
+                for line in drill.worked_solution.lines() {
+                    v.text("wl", line, mono)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_diagnostics_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
+    let mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.5, ui.FACE_MONO) })
+    let note_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let console_box = v.style(ui.Style {
+        pad: ui.Insets.all(14.0),
+        radius: 8.0,
+        bg: .Some(t.bg),
+        border_w: 1.0,
+        border: .Some(t.border),
+    })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+
+    v.row("dg_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        v.text("t", "Safe Non-Shell Network Diagnostics & BGP Looking Glass", h1)
+        v.space()
+        ui.kit.button(mut v, "save_dg_vault", "Save Output to Vault", sec_btn, kth, .SaveDiagToVault)
+    }
+
+    let tabs: [str; 5] = ["DNS (dig)", "Ping (3x)", "Traceroute", "BGP Query Guard", "External URL Guard"]
+    ui.kit.segments(mut v, "dg_tabs", tabs, s.diag_tab, 680.0, kth, { idx => DesktopMsg.SelectDiagTab { tab: idx } })
+
+    ui.kit.card_titled(
+        mut v,
+        "dg_ctrl",
+        "Target Host, Prefix, or Route-Server Query",
+        "Commands run directly as an OS argv vector (zero `sh -c`) with an 8-second timeout and 32 KiB capture cap.",
+        .Elevated,
+        kth,
+    ) { mut v =>
+        v.col("c", ui.Box { gap: 10.0 }) { mut v =>
+            v.row("in_r", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.field(
+                    "dg_target",
+                    "Hostname, IPv4/IPv6, or `show ip bgp 1.1.1.0/24`",
+                    s.diag_target,
+                    ui.FieldSpec { h: .Fixed(34.0) },
+                    { move val => DesktopMsg.SetDiagTarget { value: move val } },
+                )
+                ui.kit.button(mut v, "btn_prev", "Validate Command", sec_btn, kth, .PreviewDiag)
+                ui.kit.button(mut v, "btn_run", "Run Bounded Diagnostic", primary_btn, kth, .RunLiveDiag)
+            }
+            v.row("verdict_r", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                let b_tone: ui.kit.BadgeTone = if s.diag_allowed { .Ok } else { .Danger }
+                let b_txt = if s.diag_allowed { "GUARD PASSED" } else { "GUARD BLOCKED" }
+                ui.kit.badge(mut v, "gb", b_txt, b_tone, kth)
+                v.text("cmdline", s.diag_command_line, mono)
+            }
+            v.text("enote", s.diag_note, note_st)
+        }
+    }
+
+    ui.kit.card_titled(mut v, "dg_out_card", "Diagnostic Output Console", "Intermediate `* * *` traceroute hops with clean destination RTT indicate ICMP CoPP rate limiting, not loss.", .Outlined, kth) { mut v =>
+        v.col("con", ui.Box { style: console_box, gap: 3.0 }) { mut v =>
+            for line in s.diag_output.lines() {
+                v.text("ol", line, mono)
+            }
+        }
+    }
+}
+
+priv fn draw_knowledge_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, t: ui.Theme, kth: ui.tokens.Theme) {
+    let h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_BOLD) })
+    let md_h1 = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(18.0, ui.FACE_BOLD) })
+    let md_h2 = v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+    let md_body = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let md_mono = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+    let md_meta = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_MONO) })
+    let primary_btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let sec_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+
+    v.row("kb_top_hdr", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        v.text("t", "Knowledge Base & Portable Obsidian / Notion Bundles", h1)
+        v.space()
+        ui.kit.button(mut v, "btn_ref_kb", "Refresh Files", sec_btn, kth, .RefreshDocs)
+    }
+
+    ui.kit.card_titled(
+        mut v,
+        "bundle_export_card",
+        "Take Your Bundle Anywhere (Obsidian Folder or Notion .zip)",
+        "Exports INDEX.md Map of Content + curriculum/ + vault/ with standard YAML frontmatter and relative links.",
+        .Elevated,
+        kth,
+    ) { mut v =>
+        v.col("b_col", ui.Box { gap: 10.0 }) { mut v =>
+            v.row("dir_r", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.field(
+                    "f_exp_dir",
+                    "Obsidian destination folder",
+                    s.export_folder_path,
+                    ui.FieldSpec { h: .Fixed(34.0) },
+                    { move val => DesktopMsg.SetExportFolderInput { value: move val } },
+                )
+                ui.kit.button(mut v, "btn_exp_dir", "Export Obsidian Folder", primary_btn, kth, .ExportObsidianFolder)
+            }
+            v.row("zip_r", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.field(
+                    "f_exp_zip",
+                    "Notion / shareable .zip file path",
+                    s.export_zip_path,
+                    ui.FieldSpec { h: .Fixed(34.0) },
+                    { move val => DesktopMsg.SetExportZipInput { value: move val } },
+                )
+                ui.kit.button(mut v, "btn_exp_zip", "Export Notion .zip", sec_btn, kth, .ExportNotionZip)
+            }
+        }
+    }
+
+    ui.kit.card_titled(
+        mut v,
+        "quick_note_card",
+        "Create Personal Study Note in My Vault (`vault/notes/`)",
+        "Automatically adds Obsidian/Notion YAML frontmatter; public curriculum `docs/` remains strictly read-only.",
+        .Outlined,
+        kth,
+    ) { mut v =>
+        v.col("qn_col", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("qn_r", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.field(
+                    "f_ntitle",
+                    "Note title",
+                    s.new_note_title,
+                    ui.FieldSpec { w: .Fixed(260.0), h: .Fixed(34.0) },
+                    { move val => DesktopMsg.SetNewNoteTitle { value: move val } },
+                )
+                v.field(
+                    "f_nbody",
+                    "Markdown summary, CLI commands, or lab observations",
+                    s.new_note_body,
+                    ui.FieldSpec { h: .Fixed(34.0) },
+                    { move val => DesktopMsg.SetNewNoteBody { value: move val } },
+                )
+                ui.kit.button(mut v, "btn_save_note", "Save Note", primary_btn, kth, .SaveCustomNote)
+            }
+        }
+    }
+
+    let badge_lbl = if s.selected_doc_is_vault { "MY VAULT (WRITABLE)" } else { "CURRICULUM (READ-ONLY)" }
+    ui.kit.card_titled(
+        mut v,
+        "doc_reader_card",
+        s.selected_doc_title,
+        "$badge_lbl  -  ${s.selected_doc_scoped}",
+        .Elevated,
+        kth,
+    ) { mut v =>
+        v.col("md_lines", ui.Box { gap: 5.0 }) { mut v =>
+            let in_frontmatter = false
+            let fm_fences: u64 = 0
+            let in_code = false
+            for line in s.selected_doc_content.lines() {
+                let trimmed = line.trim()
+                if trimmed == "---" && fm_fences < 2 && !in_code {
+                    fm_fences += 1
+                    in_frontmatter = fm_fences == 1
+                    continue
+                }
+                if in_frontmatter {
+                    v.text("fm", "  $trimmed", md_meta)
+                    continue
+                }
+                if trimmed.starts_with("```") {
+                    in_code = !in_code
+                    continue
+                }
+                if in_code || trimmed.starts_with("|") {
+                    v.text("code_ln", line, md_mono)
+                } else if trimmed.starts_with("# ") {
+                    v.text("h1_ln", "${trimmed[2..]}", md_h1)
+                } else if trimmed.starts_with("## ") {
+                    v.text("h2_ln", "${trimmed[3..]}", md_h2)
+                } else if trimmed.starts_with("### ") {
+                    v.text("h3_ln", "${trimmed[4..]}", md_h2)
+                } else if !trimmed.is_empty() {
+                    v.text("p_ln", line, md_body)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_desktop(s: DesktopApp, mut v: ui.View<DesktopMsg>) {
+    let t = if s.dark_mode { ui.Theme.dark() } else { ui.Theme.light() }
+    let kth = tok_theme(s.dark_mode)
+
+    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
+    let topbar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(16.0, 10.0),
+        bg: .Some(t.surface),
+        border_w: 1.0,
+        border: .Some(t.border),
+    })
+    let rail_st = v.style(ui.Style {
+        pad: ui.Insets.all(12.0),
+        bg: .Some(t.surface),
+        border_w: 1.0,
+        border: .Some(t.border),
+    })
+    let brand_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.5, ui.FACE_BOLD) })
+    let crumb_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+    let stat_lbl = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.5, ui.FACE_REGULAR) })
+    let canvas_st = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+
+    let nav_back_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0, disabled: !s.hub.can_go_back() }
+    let nav_fwd_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0, disabled: !s.hub.can_go_forward() }
+    let top_btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0 }
+
+    v.col("desktop_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        // Top Command & History Bar
+        v.row("topbar", ui.Box { w: .Fill, h: .Fixed(52.0), align: .Center, gap: 10.0, style: topbar_st }) { mut v =>
+            v.text("brand", "NETWORK TOOLS HUB", brand_st)
+            ui.kit.badge(mut v, "ver_b", "Blood v0.2.0", .Accent, kth)
+            ui.kit.button(mut v, "btn_back", "< Back", nav_back_btn, kth, .NavBack)
+            ui.kit.button(mut v, "btn_fwd", "Forward >", nav_fwd_btn, kth, .NavForward)
+            v.text("crumb", section_label(s.section), crumb_st)
+            v.space()
+            let side_lbl = if s.hub.sidebar_open { "Hide Explorer" } else { "Show Explorer" }
+            ui.kit.button(mut v, "btn_side", side_lbl, top_btn, kth, .ToggleSidebar)
+            ui.kit.switch(mut v, "sw_theme", "Dark", s.dark_mode, .ToggleTheme, kth)
+            ui.kit.button(mut v, "btn_quick_zip", "Export .zip", top_btn, kth, .ExportNotionZip)
+        }
+
+        if !s.status_banner.is_empty() {
+            let banner_pad = v.style(ui.Style { pad: ui.Insets.xy(16.0, 8.0), bg: .Some(t.surface) })
+            v.row("banner_bar", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: banner_pad }) { mut v =>
+                let tone: ui.kit.BadgeTone = if s.status_ok { .Ok } else { .Danger }
+                let tag = if s.status_ok { "READY" } else { "NOTICE" }
+                ui.kit.badge(mut v, "st_tag", tag, tone, kth)
+                v.text("st_msg", s.status_banner, crumb_st)
+                v.space()
+                ui.kit.button(mut v, "st_close", "Dismiss", top_btn, kth, .DismissBanner)
+            }
+        }
+
+        // 3-Pane Workspace Body
+        v.row("workspace_body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // 1. Left Activity Rail
+            v.col("activity_rail", ui.Box { w: .Fixed(204.0), h: .Fill, gap: 6.0, style: rail_st }) { mut v =>
+                draw_nav_item(mut v, "nav_ov", "Overview & Path", s.section is .Overview, t, .SwitchSection { section: .Overview })
+                draw_nav_item(mut v, "nav_sub", "Subnet & VLSM Lab", s.section is .SubnetLab, t, .SwitchSection { section: .SubnetLab })
+                draw_nav_item(mut v, "nav_drl", "Practice Drills", s.section is .PracticeDrills, t, .SwitchSection { section: .PracticeDrills })
+                draw_nav_item(mut v, "nav_dg", "Diagnostics & BGP", s.section is .Diagnostics, t, .SwitchSection { section: .Diagnostics })
+                draw_nav_item(mut v, "nav_kb", "Knowledge & Export", s.section is .Knowledge, t, .SwitchSection { section: .Knowledge })
+                v.space()
+                v.text("st_docs", "Loaded Docs : ${s.all_docs.len()}", stat_lbl)
+                v.text("st_drls", "Drills Done : ${solved_drill_count(s)} / 8", stat_lbl)
+                v.text("st_turn", "Nav Steps   : ${s.hub.nav_turns}", stat_lbl)
+            }
+
+            // 2. Context Explorer Sidebar (collapsible)
+            if s.hub.sidebar_open {
+                draw_sidebar_panel(s, mut v, t, kth)
+            }
+
+            // 3. Main Tool / Reader Canvas
+            v.scroll("main_canvas", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: canvas_st }) { mut v =>
+                match s.section {
+                    .Overview => draw_overview_canvas(s, mut v, t, kth),
+                    .SubnetLab => draw_subnet_canvas(s, mut v, t, kth),
+                    .PracticeDrills => draw_drills_canvas(s, mut v, t, kth),
+                    .Diagnostics => draw_diagnostics_canvas(s, mut v, t, kth),
+                    .Knowledge => draw_knowledge_canvas(s, mut v, t, kth),
+                }
+            }
+        }
+    }
+}
+
+priv fn resolve_default_paths() -> (net_hub.VaultRoots, str, str) needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    let env_docs = std.sys.Env.var("NET_HUB_DOCS") ?? ""
+    let docs_base = if !env_docs.is_empty() {
+        env_docs
+    } else if std.sys.Fs.exists("docs/START_HERE.md") ?? false {
+        "docs"
+    } else if std.sys.Fs.exists("../docs/START_HERE.md") ?? false {
+        "../docs"
+    } else {
+        "$home/Documents/NetworkToolsHub/docs"
+    }
+
+    let env_vault = std.sys.Env.var("NET_HUB_VAULT") ?? ""
+    let vault_base = if !env_vault.is_empty() {
+        env_vault
+    } else if std.sys.Fs.exists("vault") ?? false {
+        "vault"
+    } else {
+        "$home/Documents/NetworkToolsHub/vault"
+    }
+
+    let export_dir = "$home/Documents/NetworkAdmin-Obsidian-Vault"
+    let export_zip = "$home/Documents/NetworkAdmin-Notion-Bundle.zip"
+    (net_hub.VaultRoots { docs_base, vault_base }, export_dir, export_zip)
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let paths = resolve_default_paths()
+    if (try { std.sys.Fs.make_dir_all(paths.0.vault_base)? }) is .Err(mkdir_err) {
+        std.sys.Stdio.eprintln("vault init notice: ${std.text.show(mkdir_err)}")
+    }
+    let app = DesktopApp.new_pure(paths.0, paths.1, paths.2)
+    reload_docs_from_disk(mut app)
+
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "--smoke-headless" {
+        let scene = ui.Scene.open<DesktopMsg>(2048u64, 1280.0, 820.0)
+        scene.prefer(.Instant)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let _ = scene.step_with(app, mut shell, text, draw_desktop)
+        std.sys.Stdio.write_out("headless UI smoke frame rendered (${app.all_docs.len()} docs loaded)\n")?
+        return 0
+    }
+
+    provide { ui.WindowHost } {
+        let win_w: f32 = 1280.0
+        let win_h: f32 = 820.0
+        let title = "Network Tools Hub - Learning & Diagnostics Workbench"
+        let sh = ui.Window.open(win_w, win_h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() {
+            return 2
+        }
+        defer sh.close()
+        let scene = ui.Scene.new<DesktopMsg>(win_w, win_h)
+        let started = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+        let drv = move started.0
+        let pump = move started.1
+        let done = false
+        defer { if !done { drv.abort(mut scene) } }
+        loop {
+            match move pump {
+                .Done => break,
+                .Draw => {
+                    draw_desktop(app, mut scene.draft)
+                    let stepped = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                    drv = move stepped.0
+                    pump = move stepped.1
+                }
+                .On { msg } => {
+                    let sink = ui.dispatch_prepare(mut scene)
+                    let sink2 = handle_desktop_msg(mut app, move msg, move sink)
+                    ui.dispatch_commit(mut scene, move sink2)
+                    pump = .Draw
+                }
+            }
+        }
+        done = true
+        0
+    }
+}

@@ -1,0 +1,223 @@
+namespace net_hub
+
+@derive(Eq, Show)
+pub enum VlsmError {
+    EmptyDemands
+    ZeroHosts { pub name: str }
+    InvalidParent { pub detail: str }
+    TooManySubnets { pub requested_bits: u64 }
+    AddressSpaceExhausted { pub name: str, pub required_hosts: u64 }
+}
+
+@derive(Eq, Show)
+pub struct VlsmDemand {
+    pub name: str
+    pub required_hosts: u64
+}
+
+@derive(Eq, Show)
+pub struct VlsmAllocation {
+    pub name: str
+    pub required_hosts: u64
+    pub cidr: u64
+    pub subnet_mask: str
+    pub network_raw: u64
+    pub network_address: str
+    pub broadcast_raw: u64
+    pub broadcast_address: str
+    pub first_host: str
+    pub last_host: str
+    pub usable_hosts: u64
+}
+
+/// Visualizes the exact Network (N) vs Host (H) bit boundary and magic-number block size
+/// so learners can perform subnetting by hand.
+pub fn explain_subnet_bits(info: SubnetInfo) -> str {
+    let pattern = ""
+    for bit in 0..32u64 {
+        if bit > 0 && (bit % 8) == 0 {
+            pattern.push(".")
+        }
+        if bit == info.cidr {
+            pattern.push("|")
+        }
+        if bit < info.cidr {
+            pattern.push("N")
+        } else {
+            pattern.push("H")
+        }
+    }
+    if info.cidr == 32 {
+        pattern.push("|")
+    }
+
+    let host_bits = 32 - info.cidr
+    let interesting_octet: u64 = if info.cidr == 0 {
+        1
+    } else if info.cidr >= 32 {
+        4
+    } else {
+        (info.cidr / 8) + 1
+    }
+    let rem_bits = info.cidr % 8
+    let block_size: u64 = if info.cidr == 32 {
+        1
+    } else if rem_bits == 0 {
+        256
+    } else {
+        1u64 << (8 - rem_bits)
+    }
+
+    let out = ""
+    out.push("Bit Boundary & Hand-Calculation Breakdown (${info.ip_address}/${info.cidr})\n")
+    out.push("  Mask Pattern      : $pattern (${info.cidr} network bits | $host_bits host bits)\n")
+    out.push("  Interesting Octet : Octet $interesting_octet (magic block size = $block_size)\n")
+    out.push("  Formula           : 2^$host_bits = ${info.total_hosts} addresses (${info.usable_hosts} usable)\n")
+    if info.cidr == 31 {
+        out.push("  RFC 3021 Note     : /31 point-to-point link uses both addresses with no directed broadcast\n")
+    } else if info.cidr == 32 {
+        out.push("  Host Route Note   : /32 identifies a single interface or loopback host\n")
+    }
+    out
+}
+
+/// Splits a parent network into equal-sized child CIDR subnets (capped at 64 subnets per split).
+pub fn split_subnet_equal(parent_ip: str, parent_mask: str, child_cidr: u64) -> Vec<SubnetInfo> fails { VlsmError } {
+    let parent = try {
+        calculate_subnet(parent_ip, parent_mask)?
+    } catch {
+        SubnetError.EmptyInput => fail VlsmError.InvalidParent { detail: "empty parent subnet" }
+        SubnetError.InvalidIpv4 { input } => fail VlsmError.InvalidParent { detail: "invalid IPv4: $input" }
+        SubnetError.InvalidMask { input } => fail VlsmError.InvalidParent { detail: "invalid mask: $input" }
+    }
+    if child_cidr < parent.cidr || child_cidr > 32 {
+        fail VlsmError.InvalidParent { detail: "child /$child_cidr must be between /${parent.cidr} and /32" }
+    }
+    let delta_bits = child_cidr - parent.cidr
+    if delta_bits > 6 {
+        fail VlsmError.TooManySubnets { requested_bits: delta_bits }
+    }
+    let count: u64 = 1u64 << delta_bits
+    let step_size: u64 = 1u64 << (32 - child_cidr)
+    let out: Vec<SubnetInfo> = []
+    for i in 0..count {
+        let base_ip = parent.network_raw + (i * step_size)
+        let sub = try {
+            calculate_subnet_raw(base_ip, child_cidr)?
+        } catch {
+            SubnetError.EmptyInput => fail VlsmError.InvalidParent { detail: "internal empty" }
+            SubnetError.InvalidIpv4 { input } => fail VlsmError.InvalidParent { detail: input }
+            SubnetError.InvalidMask { input } => fail VlsmError.InvalidParent { detail: input }
+        }
+        out.push(sub)
+    }
+    out
+}
+
+/// Computes the tightest IPv4 CIDR prefix `/0..=32` capable of holding `required_hosts` usable hosts.
+pub fn smallest_cidr_for_hosts(required_hosts: u64, allow_rfc3021_p2p: bool) -> u64 fails { VlsmError } {
+    if required_hosts == 0 {
+        fail VlsmError.ZeroHosts { name: "demand" }
+    }
+    if required_hosts == 1 {
+        return 32
+    }
+    if required_hosts == 2 && allow_rfc3021_p2p {
+        return 31
+    }
+    for host_bits in 2..=32u64 {
+        let usable = (1u64 << host_bits) - 2
+        if usable >= required_hosts {
+            return 32 - host_bits
+        }
+    }
+    fail VlsmError.AddressSpaceExhausted { name: "demand", required_hosts }
+}
+
+/// Allocates non-overlapping VLSM subnets inside `parent_cidr_input` (e.g. `192.168.10.0/24`),
+/// automatically sorting demands from largest host count to smallest so power-of-two blocks pack cleanly.
+pub fn plan_vlsm(parent_cidr_input: str, demands: Vec<VlsmDemand>, allow_rfc3021_p2p: bool) -> Vec<VlsmAllocation> fails { VlsmError } {
+    if demands.is_empty() {
+        fail VlsmError.EmptyDemands
+    }
+    let trimmed = parent_cidr_input.trim()
+    let parts = trimmed.split("/")
+    if parts.len() != 2 {
+        fail VlsmError.InvalidParent { detail: "expected CIDR notation such as 192.168.10.0/24" }
+    }
+    let parent = try {
+        calculate_subnet(parts[0], "/${parts[1]}")?
+    } catch {
+        SubnetError.EmptyInput => fail VlsmError.InvalidParent { detail: "empty parent CIDR" }
+        SubnetError.InvalidIpv4 { input } => fail VlsmError.InvalidParent { detail: input }
+        SubnetError.InvalidMask { input } => fail VlsmError.InvalidParent { detail: input }
+    }
+
+    let ordered: Vec<VlsmDemand> = []
+    for d in demands {
+        if d.required_hosts == 0 {
+            fail VlsmError.ZeroHosts { name: d.name.clone() }
+        }
+        ordered.push(VlsmDemand { name: d.name.clone(), required_hosts: d.required_hosts })
+    }
+    ordered.sort_by { a, b =>
+        match Ord.cmp(b.required_hosts, a.required_hosts) {
+            .Equal => Ord.cmp(a.name, b.name),
+            other => other,
+        }
+    }
+
+    let cursor: u64 = parent.network_raw
+    let limit: u64 = parent.broadcast_raw
+    let plan: Vec<VlsmAllocation> = []
+
+    for item in ordered {
+        let cidr = smallest_cidr_for_hosts(item.required_hosts, allow_rfc3021_p2p)?
+        if cidr < parent.cidr {
+            fail VlsmError.AddressSpaceExhausted { name: item.name.clone(), required_hosts: item.required_hosts }
+        }
+        let block_size: u64 = 1u64 << (32 - cidr)
+        let aligned_start = if (cursor % block_size) == 0 {
+            cursor
+        } else {
+            ((cursor / block_size) + 1) * block_size
+        }
+        let block_end = aligned_start + block_size - 1
+        if aligned_start > limit || block_end > limit {
+            fail VlsmError.AddressSpaceExhausted { name: item.name.clone(), required_hosts: item.required_hosts }
+        }
+        let sub = try {
+            calculate_subnet_raw(aligned_start, cidr)?
+        } catch {
+            SubnetError.EmptyInput => fail VlsmError.InvalidParent { detail: "empty" }
+            SubnetError.InvalidIpv4 { input } => fail VlsmError.InvalidParent { detail: input }
+            SubnetError.InvalidMask { input } => fail VlsmError.InvalidParent { detail: input }
+        }
+        plan.push(VlsmAllocation {
+            name: item.name.clone(),
+            required_hosts: item.required_hosts,
+            cidr,
+            subnet_mask: sub.subnet_mask,
+            network_raw: sub.network_raw,
+            network_address: sub.network_address,
+            broadcast_raw: sub.broadcast_raw,
+            broadcast_address: sub.broadcast_address,
+            first_host: sub.first_host,
+            last_host: sub.last_host,
+            usable_hosts: sub.usable_hosts,
+        })
+        cursor = block_end + 1
+    }
+    plan
+}
+
+pub fn render_vlsm_markdown_table(parent_label: str, plan: Vec<VlsmAllocation>) -> str {
+    let out = ""
+    out.push("## VLSM Address Plan (`$parent_label`)\n\n")
+    out.push("| Segment / VLAN | Needed | Allocated | Mask | Usable Range | Broadcast | Capacity |\n")
+    out.push("| :--- | ---: | :--- | :--- | :--- | :--- | ---: |\n")
+    for row in plan {
+        out.push("| ${row.name} | ${row.required_hosts} | `${row.network_address}/${row.cidr}` | `${row.subnet_mask}` | `${row.first_host} - ${row.last_host}` | `${row.broadcast_address}` | ${row.usable_hosts} |\n")
+    }
+    out
+}

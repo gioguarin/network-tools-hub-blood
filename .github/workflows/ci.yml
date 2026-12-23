@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  blood-verify:
-    name: Check, Lint, Test & Build (Blood v0.0.19)
+  linux-verify:
+    name: Core, Fuzzy, ZIP Bundles & Lints (Linux x86-64)
     runs-on: ubuntu-24.04
     env:
       BLOOD_VERSION: "0.0.19"
@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install verified Blood v0.0.19 toolchain
+      - name: Install verified Blood v0.0.19 (linux-x86_64)
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/blood-dl" "$HOME/.blood"
@@ -32,24 +32,61 @@ jobs:
           echo "$HOME/.blood" >> "$GITHUB_PATH"
           "$HOME/.blood/blood" --version
 
-      - name: Fetch locked packages
+      - name: Fetch locked workspace dependencies
         run: blood pkg fetch
 
-      - name: Load store & check types/ownership
+      - name: Load store, typecheck, and lint workspace
         run: |
           blood load .
           blood check
+          blood lint core/*.blood desktop/*.blood
 
-      - name: Run linter
-        run: blood lint *.blood
+      - name: Run core fixtures, property tests, and bounded model checker
+        run: blood test core
 
-      - name: Run fixtures, property tests, and bounded model checker
-        run: blood test
-
-      - name: Build native release binary & smoke test
+      - name: Build CLI & verify VLSM + Obsidian/Notion bundle exports
         run: |
           mkdir -p target
           blood build net_hub.main -o target/net_hub
           ./target/net_hub demo
-          ./target/net_hub subnet 10.20.30.41 255.255.255.254
-          ./target/net_hub md docs/START_HERE.md ./docs ./vault
+          ./target/net_hub vlsm 10.20.0.0/24 "Voice:50,Engineering:110,CoreP2P:2"
+          ./target/net_hub bundle-dir "$RUNNER_TEMP/obsidian-vault" ./docs ./vault
+          ./target/net_hub bundle-zip "$RUNNER_TEMP/notion-bundle.zip" ./docs ./vault
+          test -f "$RUNNER_TEMP/obsidian-vault/INDEX.md"
+          test -s "$RUNNER_TEMP/notion-bundle.zip"
+
+  macos-desktop:
+    name: Native Metal Desktop App & Headless UI (macOS Apple Silicon)
+    runs-on: macos-15
+    env:
+      BLOOD_VERSION: "0.0.19"
+      BLOOD_MACOS_ARM64_SHA256: "7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install verified Blood v0.0.19 (macos-arm64)
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/blood-dl" "$HOME/.blood"
+          ARCHIVE="blood-${BLOOD_VERSION}-macos-arm64.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${ARCHIVE}" \
+            -o "$RUNNER_TEMP/blood-dl/${ARCHIVE}"
+          echo "${BLOOD_MACOS_ARM64_SHA256}  $RUNNER_TEMP/blood-dl/${ARCHIVE}" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/blood-dl/${ARCHIVE}" -C "$HOME/.blood"
+          echo "$HOME/.blood" >> "$GITHUB_PATH"
+          "$HOME/.blood/blood" --version
+
+      - name: Fetch locked workspace dependencies
+        run: blood pkg fetch
+
+      - name: Check, lint, and run all 17 tests (core + headless UI)
+        run: |
+          blood load .
+          blood check
+          blood lint core/*.blood desktop/*.blood
+          blood test
+
+      - name: Build NetworkToolsHub.app & run headless smoke frame
+        run: |
+          BLOOD_BIN="$HOME/.blood/blood" sh scripts/build-macos-app.sh
+          ./dist/NetworkToolsHub.app/Contents/MacOS/NetworkToolsHub --smoke-headless

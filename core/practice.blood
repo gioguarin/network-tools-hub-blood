@@ -1,0 +1,201 @@
+namespace net_hub
+
+pub const PRACTICE_DRILL_COUNT: u64 = 8
+
+@derive(Eq, Show)
+pub struct PracticeDrill {
+    pub id: u64
+    pub track: str
+    pub title: str
+    pub prompt: str
+    pub choices: Vec<str>
+    pub correct_index: u64
+    pub canonical_answer: str
+    pub hint: str
+    pub worked_solution: str
+}
+
+@derive(Eq, Show)
+pub struct PracticeGrade {
+    pub drill_id: u64
+    pub correct: bool
+    pub submitted: str
+    pub expected: str
+    pub feedback: str
+}
+
+priv fn ascii_lower_trim(s: str) -> str {
+    let t = s.trim()
+    let out = std.bytes.Bytes.with_capacity(t.len())
+    for i in 0..t.len() {
+        let b: u8 = t.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn get_practice_drill(index: u64) -> PracticeDrill {
+    let slot = index % PRACTICE_DRILL_COUNT
+    if slot == 0 {
+        PracticeDrill {
+            id: 0,
+            track: "Subnetting & Binary",
+            title: "Find the /26 Network Address",
+            prompt: "A workstation is assigned 192.168.10.130/26. What is the network address of its subnet?",
+            choices: ["192.168.10.0", "192.168.10.64", "192.168.10.128", "192.168.10.192"],
+            correct_index: 2,
+            canonical_answer: "192.168.10.128",
+            hint: "/26 borrows 2 bits in octet 4 (255.255.255.192), giving a block size of 2^(8-2) = 64.",
+            worked_solution: "1. /26 leaves 32 - 26 = 6 host bits, so block size in octet 4 is 2^6 = 64.\n2. Multiples of 64 are 0, 64, 128, 192.\n3. 130 falls in [128..191], so Network = 192.168.10.128, Usable = .129-.190, Broadcast = .191.",
+        }
+    } else if slot == 1 {
+        PracticeDrill {
+            id: 1,
+            track: "Subnetting & Binary",
+            title: "Directed Broadcast of a /28",
+            prompt: "Router interface Gi0/1 has IP 10.40.12.77/28. What is the directed broadcast address for this link?",
+            choices: ["10.40.12.79", "10.40.12.80", "10.40.12.95", "10.40.12.255"],
+            correct_index: 0,
+            canonical_answer: "10.40.12.79",
+            hint: "/28 leaves 4 host bits (block size 16). Find the multiple of 16 at or below 77.",
+            worked_solution: "1. /28 leaves 4 host bits -> block size 2^4 = 16 in octet 4.\n2. Multiples of 16: 0, 16, 32, 48, 64, 80.\n3. 77 sits inside 10.40.12.64/28 (next subnet starts at .80), so Broadcast = .80 - 1 = 10.40.12.79.",
+        }
+    } else if slot == 2 {
+        PracticeDrill {
+            id: 2,
+            track: "RFC 3021 Point-to-Point",
+            title: "Usable Hosts on a /31 Transit Link",
+            prompt: "Two core routers share transit prefix 172.16.99.14/31 (RFC 3021). How many usable router addresses exist?",
+            choices: ["0", "1", "2", "4"],
+            correct_index: 2,
+            canonical_answer: "2",
+            hint: "RFC 3021 eliminates network/directed-broadcast waste on point-to-point /31 links.",
+            worked_solution: "1. Traditional 2^h - 2 math would yield 2^1 - 2 = 0, which wasted half of /30 space.\n2. Under RFC 3021, /31 point-to-point links have no directed broadcast; both 172.16.99.14 and 172.16.99.15 are usable router interfaces (2 usable hosts).",
+        }
+    } else if slot == 3 {
+        PracticeDrill {
+            id: 3,
+            track: "WAN Links",
+            title: "Last Usable IP on a /30 Link",
+            prompt: "A legacy WAN handoff uses 10.0.50.0/30. If the ISP CPE uses .1, what is the customer router's usable IP?",
+            choices: ["10.0.50.0", "10.0.50.2", "10.0.50.3", "10.0.50.4"],
+            correct_index: 1,
+            canonical_answer: "10.0.50.2",
+            hint: "/30 has 4 total addresses (.0, .1, .2, .3) where .0 is network and .3 is broadcast.",
+            worked_solution: "1. /30 leaves 2 host bits -> 4 addresses (10.0.50.0..10.0.50.3).\n2. 10.0.50.0 is network and 10.0.50.3 is directed broadcast.\n3. Usable pair is 10.0.50.1 and 10.0.50.2.",
+        }
+    } else if slot == 4 {
+        PracticeDrill {
+            id: 4,
+            track: "VLAN & Gateway Triage",
+            title: "Unreachable Default Gateway Diagnosis",
+            prompt: "Host 192.168.20.65/26 is configured with default gateway 192.168.20.1. Why do pings to 8.8.8.8 fail immediately?",
+            choices: [
+                "DNS is misconfigured",
+                "Gateway 192.168.20.1 is in a different /26 subnet (.0/26 vs .64/26)",
+                "192.168.20.65 is a broadcast address",
+                "MTU mismatch drops ICMP",
+            ],
+            correct_index: 1,
+            canonical_answer: "Gateway 192.168.20.1 is in a different /26 subnet (.0/26 vs .64/26)",
+            hint: "Check which /26 block (size 64) contains .65 versus .1.",
+            worked_solution: "1. /26 has block size 64: subnet A is 192.168.20.0..63 and subnet B is 192.168.20.64..127.\n2. Host .65 is the first usable IP of 192.168.20.64/26, so its default gateway must reside inside .65..126 (typically .65 or .126), not .1!",
+        }
+    } else if slot == 5 {
+        PracticeDrill {
+            id: 5,
+            track: "VLSM Sizing",
+            title: "Tightest Prefix for Campus Voice VLAN",
+            prompt: "A branch Voice VLAN needs 50 VoIP phones plus 2 redundant router VIPs (52 usable hosts). What is the tightest IPv4 prefix?",
+            choices: ["/25", "/26", "/27", "/28"],
+            correct_index: 1,
+            canonical_answer: "/26",
+            hint: "Compare 2^5 - 2 = 30 (/27) vs 2^6 - 2 = 62 (/26).",
+            worked_solution: "1. /27 provides 2^5 - 2 = 30 usable hosts (too small for 52).\n2. /26 provides 2^6 - 2 = 62 usable hosts (>= 52) while conserving half of a /25.",
+        }
+    } else if slot == 6 {
+        PracticeDrill {
+            id: 6,
+            track: "Routing & LPM",
+            title: "Longest-Prefix Match (LPM) Trap",
+            prompt: "Destination is 10.12.45.200. Routes: (A) 0.0.0.0/0 -> ISP, (B) 10.12.0.0/16 -> Core, (C) 10.12.45.0/24 -> Dist, (D) 10.12.45.128/26 -> FW. Which wins?",
+            choices: ["ISP (0.0.0.0/0)", "Core (10.12.0.0/16)", "Dist (10.12.45.0/24)", "FW (10.12.45.128/26)"],
+            correct_index: 2,
+            canonical_answer: "Dist (10.12.45.0/24)",
+            hint: "Before picking the longest /26 prefix, verify whether .200 actually falls inside .128/26!",
+            worked_solution: "1. 10.12.45.128/26 covers .128 through .191 ONLY (block size 64), so .200 does NOT match route D!\n2. Matching routes are /0, /16, and /24.\n3. Longest matching prefix is 10.12.45.0/24 -> Dist.",
+        }
+    } else {
+        PracticeDrill {
+            id: 7,
+            track: "BGP Path Selection",
+            title: "LOCAL_PREF vs AS-PATH Length",
+            prompt: "Router learns 203.0.113.0/24 via Path A (LOCAL_PREF 200, AS-PATH: 65001 64512 64513) and Path B (LOCAL_PREF 100, AS-PATH: 65002). Which outbound path wins?",
+            choices: [
+                "Path A (higher LOCAL_PREF wins before AS-PATH length)",
+                "Path B (shorter 1-hop AS-PATH wins)",
+                "ECMP load-balances across both",
+                "Lowest neighbor Router-ID breaks the tie first",
+            ],
+            correct_index: 0,
+            canonical_answer: "Path A (higher LOCAL_PREF wins before AS-PATH length)",
+            hint: "In standard BGP best-path selection, LOCAL_PREF is step 1 (after Weight); AS-PATH is step 2.",
+            worked_solution: "1. BGP evaluates highest LOCAL_PREF (200 > 100) before shortest AS-PATH.\n2. Network operators deliberately raise LOCAL_PREF on primary transit/peering links even when the AS-PATH is longer.",
+        }
+    }
+}
+
+pub fn grade_practice_choice(drill_index: u64, selected_choice: u64) -> PracticeGrade {
+    let drill = get_practice_drill(drill_index)
+    let picked_text = if selected_choice < drill.choices.len() {
+        drill.choices[selected_choice].clone()
+    } else {
+        "choice #${selected_choice + 1}"
+    }
+    let ok = selected_choice == drill.correct_index
+    let feedback = if ok {
+        "Correct! ${drill.worked_solution}"
+    } else {
+        "Not quite (expected `${drill.canonical_answer}`).\nHint: ${drill.hint}\n\nWorked Solution:\n${drill.worked_solution}"
+    }
+    PracticeGrade {
+        drill_id: drill.id,
+        correct: ok,
+        submitted: picked_text,
+        expected: drill.canonical_answer,
+        feedback,
+    }
+}
+
+pub fn grade_practice_text(drill_index: u64, raw_answer: str) -> PracticeGrade {
+    let drill = get_practice_drill(drill_index)
+    let norm = ascii_lower_trim(raw_answer)
+    let want = ascii_lower_trim(drill.canonical_answer)
+    if !norm.is_empty() && norm == want {
+        return grade_practice_choice(drill_index, drill.correct_index)
+    }
+    if norm == "a" {
+        return grade_practice_choice(drill_index, 0)
+    }
+    if norm == "b" {
+        return grade_practice_choice(drill_index, 1)
+    }
+    if norm == "c" {
+        return grade_practice_choice(drill_index, 2)
+    }
+    if norm == "d" {
+        return grade_practice_choice(drill_index, 3)
+    }
+    let feedback = "Not quite (expected `${drill.canonical_answer}`).\nHint: ${drill.hint}\n\nWorked Solution:\n${drill.worked_solution}"
+    PracticeGrade {
+        drill_id: drill.id,
+        correct: false,
+        submitted: raw_answer.trim(),
+        expected: drill.canonical_answer,
+        feedback,
+    }
+}
