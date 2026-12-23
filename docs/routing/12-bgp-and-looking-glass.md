@@ -1,5 +1,5 @@
 ---
-title: "05 - BGP Fundamentals and Looking Glass"
+title: "12 - BGP Fundamentals and Looking Glass"
 category: "routing"
 tags:
   - networking
@@ -8,7 +8,7 @@ tags:
   - looking-glass
 ---
 
-# 05 - BGP Fundamentals and Looking Glass
+# 12 - BGP Fundamentals and Looking Glass
 
 **Border Gateway Protocol (BGP-4, RFC 4271)** exchanges reachability between **Autonomous Systems (ASNs)** over TCP port `179`. Unlike OSPF or IS-IS, BGP is a **policy-driven path-vector protocol**, not a shortest-latency link-state protocol.
 
@@ -37,4 +37,4 @@ Sample `show ip bgp 1.1.1.0/24` columns:
 - **Right-most ASN in `Path`** (`13335`) = **Origin AS** announcing the prefix; left-most ASN = immediate upstream/peer neighbor.
 - Always check **RPKI ROA validity** (`Valid`, `Unknown`, `Invalid`) when investigating suspected BGP hijacks or route leaks.
 
-Next: [06 - DNS, Ping, and Traceroute Interpretation](../diagnostics/06-dns-ping-and-traceroute.md)
+Next: [13 - DNS, Ping, and Traceroute Interpretation](../diagnostics/13-dns-ping-and-traceroute.md)

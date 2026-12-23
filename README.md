@@ -1,4 +1,4 @@
-# Network Tools Hub (Blood Edition v0.3.2)
+# Network Tools Hub (Blood Edition v0.3.3)
 
 An open-source, capability-isolated **Obsidian-Style Network Administration, CCNA & Security+ Workbench** with a **VS Code-Style Pop-Up Bottom Terminal**, written in [Blood `v0.0.19`](https://github.com/anomalyco/blood/releases/tag/v0.0.19) with a **native Apple Silicon Metal desktop app (`~2.3 MB`)**, a **zero-FFI cross-platform CLI (`~950 KB`)**, **20 pre-baked CCNA (200-301) & CompTIA Security+ (SY0-701) Markdown study guides**, **12 interactive practice drills**, and **100% portable Markdown study bundles** that move cleanly into **Obsidian** or **Notion**.
 

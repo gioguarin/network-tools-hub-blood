@@ -1,5 +1,5 @@
 ---
-title: "11 - NAT, DHCP, NTP, Syslog, and SNMP Operations"
+title: "07 - NAT, DHCP, NTP, Syslog, and SNMP Operations"
 category: "networking"
 tags:
   - ccna
@@ -10,7 +10,7 @@ tags:
   - snmp
 ---
 
-# 11 - NAT, DHCP, NTP, Syslog, and SNMP Operations
+# 07 - NAT, DHCP, NTP, Syslog, and SNMP Operations
 
 ## 1. IPv4 NAT & PAT Four-Term Coordinate System
 
@@ -70,4 +70,4 @@ Mnemonic: **E**very **A**wesome **C**isco **E**ngineer **W**ill **N**eed **I**ce
   2. `authNoPriv`: HMAC-SHA integrity/authentication, cleartext payload.
   3. **`authPriv` (Best Practice)**: HMAC-SHA authentication **plus AES encryption**.
 
-Next: [12 - OSPFv2, FHRP (HSRP/VRRP), and WAN Operations](../routing/12-ospfv2-fhrp-and-wan-operations.md)
+Next: [08 - Wireless 802.11, WLC Architecture, and Network Automation](08-wireless-80211-wlc-and-automation.md)

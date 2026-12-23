@@ -1,5 +1,5 @@
 ---
-title: "02 - VLSM and Address Planning"
+title: "03 - VLSM and Address Planning"
 category: "networking"
 tags:
   - networking
@@ -8,7 +8,7 @@ tags:
   - design
 ---
 
-# 02 - VLSM and Address Planning
+# 03 - VLSM and Address Planning
 
 **Variable-Length Subnet Masking (VLSM)** subdivides a parent block (such as `10.20.0.0/24`) into different prefix lengths tailored to each VLAN's host count instead of wasting a full `/24` on a 2-router link.
 
@@ -40,4 +40,4 @@ Try this exact plan live in the **Subnet & VLSM Lab** or via CLI:
 net_hub vlsm 10.20.0.0/24 "Voice-VLAN:50,Engineering:110,Management:12,Core-Uplink:2"
 ```
 
-Next: [03 - Switching, VLANs, ARP, and MTU](03-osi-tcpip-and-switching.md)
+Next: [04 - Switching, VLANs, ARP, and MTU](04-osi-tcpip-and-switching.md)

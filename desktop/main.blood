@@ -1449,10 +1449,10 @@ priv fn draw_overview_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: Workb
                 ui.kit.button(
                     mut v,
                     "open_ccna_bp",
-                    "Open CCNA 200-301 Blueprint",
+                    "Open 01 - CCNA 200-301 Blueprint",
                     primary_btn,
                     kth,
-                    .OpenDocScoped { scoped_path: "docs/ccna/00-ccna-200-301-exam-blueprint.md" },
+                    .OpenDocScoped { scoped_path: "docs/networking/01-ccna-200-301-exam-blueprint.md" },
                 )
             }
         }
@@ -1468,10 +1468,10 @@ priv fn draw_overview_canvas(s: DesktopApp, mut v: ui.View<DesktopMsg>, p: Workb
                 ui.kit.button(
                     mut v,
                     "open_sec_bp",
-                    "Open Security+ SY0-701 Blueprint",
+                    "Open 15 - Security+ SY0-701 Blueprint",
                     primary_btn,
                     kth,
-                    .OpenDocScoped { scoped_path: "docs/security/00-security-plus-sy0-701-blueprint.md" },
+                    .OpenDocScoped { scoped_path: "docs/security/15-security-plus-sy0-701-blueprint.md" },
                 )
             }
         }
@@ -2150,7 +2150,7 @@ pub fn draw_desktop(s: DesktopApp, mut v: ui.View<DesktopMsg>) {
 
         // 3. VS Code Bottom Status Bar (`24pt`)
         v.row("statusbar", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 16.0, style: statusbar_st }) { mut v =>
-            v.text("sb_ver", "Network Tools Hub v0.3.2 (Blood)", sb_txt)
+            v.text("sb_ver", "Network Tools Hub v0.3.3 (Blood)", sb_txt)
             v.text("sb_docs", "Vault: ${s.all_docs.len()} Markdown Notes", sb_txt)
             v.text("sb_drl", "CCNA/Sec+ Drills: ${solved_drill_count(s)} / ${net_hub.PRACTICE_DRILL_COUNT}", sb_txt)
             v.space()

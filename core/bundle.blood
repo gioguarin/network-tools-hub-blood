@@ -168,11 +168,78 @@ priv fn collect_md_recursive(
     }
 }
 
-/// Discovers all `.md` guides in `docs/` and user lab notes in `vault/` in deterministic order.
+priv fn doc_leaf_name(rel_path: str) -> str {
+    let i = rel_path.len()
+    while i > 0 {
+        if rel_path.byte(i - 1) == '/' {
+            if rel_path.is_char_boundary(i) {
+                return "${rel_path[i..]}"
+            }
+            break
+        }
+        i -= 1
+    }
+    rel_path.clone()
+}
+
+/// Canonical pedagogical sort rank so Study Vault Grid, Sidebar Explorer, and exported Obsidian/Notion
+/// `INDEX.md` always present `START_HERE` -> `INDEX` -> `01` -> `02` -> ... -> `20` -> `vault/*`.
+pub fn doc_sort_rank(entry: DocEntry) -> u64 {
+    if entry.root is .Vault {
+        return 5000u64
+    }
+    let leaf = doc_leaf_name(entry.rel_path)
+    if leaf == "START_HERE.md" {
+        return 0u64
+    }
+    if leaf == "INDEX.md" {
+        return 1u64
+    }
+    if leaf.len() >= 3
+        && leaf.byte(0) >= '0' && leaf.byte(0) <= '9'
+        && leaf.byte(1) >= '0' && leaf.byte(1) <= '9'
+        && leaf.byte(2) == '-'
+    {
+        let tens = (leaf.byte(0) - '0').to_u64()
+        let ones = (leaf.byte(1) - '0').to_u64()
+        return 10u64 + (tens * 10u64) + ones
+    }
+    1000u64
+}
+
+/// Discovers all `.md` guides in `docs/` and user lab notes in `vault/` in strict sequential learning order.
 pub fn list_knowledge_docs(roots: VaultRoots) -> Vec<DocEntry> needs { std.sys.Fs } {
     let out: Vec<DocEntry> = []
     collect_md_recursive(.Docs, roots.docs_base, "", 0, mut out)
     collect_md_recursive(.Vault, roots.vault_base, "", 0, mut out)
+    let i: u64 = 1
+    while i < out.len() {
+        let cur = DocEntry {
+            root: out[i].root,
+            scoped_path: out[i].scoped_path.clone(),
+            rel_path: out[i].rel_path.clone(),
+            title: out[i].title.clone(),
+        }
+        let cur_rank = doc_sort_rank(cur)
+        let j = i
+        while j > 0 {
+            let prev_rank = doc_sort_rank(out[j - 1])
+            let comes_before = cur_rank < prev_rank
+                || (cur_rank == prev_rank && cur.scoped_path < out[j - 1].scoped_path)
+            if !comes_before {
+                break
+            }
+            out[j] = DocEntry {
+                root: out[j - 1].root,
+                scoped_path: out[j - 1].scoped_path.clone(),
+                rel_path: out[j - 1].rel_path.clone(),
+                title: out[j - 1].title.clone(),
+            }
+            j -= 1
+        }
+        out[j] = cur
+        i += 1
+    }
     out
 }
 
@@ -280,7 +347,7 @@ pub fn save_subnet_lab_note(roots: VaultRoots, info: SubnetInfo) -> ContainedDoc
     body.push("IP Binary    : ${info.ip_binary}\n")
     body.push("Mask Binary  : ${info.subnet_mask_binary}\n")
     body.push("```\n\n")
-    body.push("Related Guide: [IPv4 and Subnetting Fundamentals](../../curriculum/networking/01-ipv4-and-subnetting.md)\n")
+    body.push("Related Guide: [02 - IPv4 and Subnetting Fundamentals](../../curriculum/networking/02-ipv4-and-subnetting.md)\n")
 
     let markdown = render_portable_note(
         NoteMeta {

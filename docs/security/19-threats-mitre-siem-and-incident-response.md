@@ -1,5 +1,5 @@
 ---
-title: "16 - Threat Actors, MITRE ATT&CK, SIEM, and Incident Response"
+title: "19 - Threat Actors, MITRE ATT&CK, SIEM, and Incident Response"
 category: "security"
 tags:
   - security-plus
@@ -10,7 +10,7 @@ tags:
   - forensics
 ---
 
-# 16 - Threat Actors, MITRE ATT&CK, SIEM, and Incident Response
+# 19 - Threat Actors, MITRE ATT&CK, SIEM, and Incident Response
 
 ## 1. Threat Actors, Social Engineering & Email Authentication
 
@@ -65,4 +65,4 @@ tags:
 5. **Remote / SIEM Logs & Monitoring Telemetry**
 6. **Archival / Offline Backups**
 
-Next: [17 - Cloud Security, SASE, Governance, and Compliance](17-cloud-sase-governance-and-compliance.md)
+Next: [20 - Cloud Security, SASE, Governance, and Compliance](20-cloud-sase-governance-and-compliance.md)

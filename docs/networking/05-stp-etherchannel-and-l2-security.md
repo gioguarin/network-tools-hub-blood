@@ -1,5 +1,5 @@
 ---
-title: "09 - STP, EtherChannel, and Layer 2 Security"
+title: "05 - STP, EtherChannel, and Layer 2 Security"
 category: "networking"
 tags:
   - ccna
@@ -11,7 +11,7 @@ tags:
   - dai
 ---
 
-# 09 - STP, EtherChannel, and Layer 2 Security
+# 05 - STP, EtherChannel, and Layer 2 Security
 
 Redundant Layer 2 links prevent single-cable outages, yet an unblocked Layer 2 loop causes **broadcast storms**, **MAC table thrashing**, and **duplicate frame delivery** within milliseconds because Ethernet frames have no `TTL` field.
 
@@ -63,4 +63,4 @@ Bundles up to 8 active physical links into one logical `Port-channel` interface 
 | **Dynamic ARP Inspection (DAI)** | Man-in-the-Middle ARP cache poisoning | Validates ARP packets on untrusted ports against the **DHCP Snooping Binding Table** (or static `arp access-list` for static-IP servers); rate-limits ARP PPS. |
 | **IP Source Guard** | IPv4 source spoofing on access ports | Uses DHCP Snooping bindings to program hardware ACLs blocking packets with spoofed source IP/MAC. |
 
-Next: [10 - IPv6 Addressing, SLAAC, and Neighbor Discovery](10-ipv6-addressing-slaac-and-ndp.md)
+Next: [06 - IPv6 Addressing, SLAAC, and Neighbor Discovery](06-ipv6-addressing-slaac-and-ndp.md)

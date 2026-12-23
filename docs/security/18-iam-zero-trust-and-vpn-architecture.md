@@ -1,5 +1,5 @@
 ---
-title: "15 - IAM, AAA, Zero Trust, and VPN Architecture"
+title: "18 - IAM, AAA, Zero Trust, and VPN Architecture"
 category: "security"
 tags:
   - security-plus
@@ -12,7 +12,7 @@ tags:
   - wireguard
 ---
 
-# 15 - IAM, AAA, Zero Trust, and VPN Architecture
+# 18 - IAM, AAA, Zero Trust, and VPN Architecture
 
 ## 1. AAA Protocols: RADIUS vs. TACACS+
 
@@ -56,4 +56,4 @@ Replaces "trusted internal LAN vs. untrusted WAN" perimeter assumptions with *ne
 - **WireGuard**: Modern lean kernel UDP VPN using fixed opinionated primitives (`Noise_IK`, `Curve25519`, `ChaCha20-Poly1305`, `BLAKE2s`) and Cryptokey Routing (`AllowedIPs`).
 - **Split Tunnel vs. Full Tunnel**: Split tunnel sends only corporate prefixes over VPN (saving WAN bandwidth, higher endpoint pivot risk); Full tunnel routes `0.0.0.0/0` & `::/0` through corporate inspection/SWG.
 
-Next: [16 - Threat Actors, MITRE ATT&CK, SIEM, and Incident Response](16-threats-mitre-siem-and-incident-response.md)
+Next: [19 - Threat Actors, MITRE ATT&CK, SIEM, and Incident Response](19-threats-mitre-siem-and-incident-response.md)

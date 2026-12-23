@@ -18,7 +18,7 @@ test "titlebar, centered activity icons, compact VS Code layout toggles, non-ove
 
     // Verify structured Markdown block parser groups GFM tables, code blocks, quotes, and bold-lead bullets
     let sample_md = "---\ntitle: \"Sample\"\ntags:\n  - ccna\n  - ospf\n---\n\n# Sample Guide\n\n- **PortFast**: Transitions access ports immediately.\n\n| Proto | Port |\n| :--- | ---: |\n| SSH | `22` |\n\n```text\nshow ip route\n```\n"
-    let parsed_blocks = parse_markdown_blocks("docs/networking/01-ipv4-and-subnetting.md", sample_md)
+    let parsed_blocks = parse_markdown_blocks("docs/networking/02-ipv4-and-subnetting.md", sample_md)
     assert parsed_blocks.len() == 4
 
     let scene = ui.Scene.open<DesktopMsg>(4096u64, 1280.0, 820.0)

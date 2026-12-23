@@ -1,5 +1,5 @@
 ---
-title: "04 - Routing and Longest-Prefix Match (LPM)"
+title: "10 - Routing and Longest-Prefix Match (LPM)"
 category: "routing"
 tags:
   - networking
@@ -8,7 +8,7 @@ tags:
   - ospf
 ---
 
-# 04 - Routing and Longest-Prefix Match (LPM)
+# 10 - Routing and Longest-Prefix Match (LPM)
 
 Two completely separate decisions build and use a router's forwarding table:
 1. **Control Plane (RIB selection)**: When *the exact same prefix* (for example `10.12.45.0/24`) is learned from multiple protocols (Connected, Static, OSPF, eBGP), **Administrative Distance (AD)** picks which protocol installs into the FIB, and **Metric** breaks ties within one protocol (enabling ECMP when equal).
@@ -40,4 +40,4 @@ Winner: **`10.12.45.0/24 -> Dist-2`**!
 | IS-IS | `115` |
 | Internal BGP (iBGP) | `200` |
 
-Next: [05 - BGP Fundamentals and Looking Glass](05-bgp-and-looking-glass.md)
+Next: [11 - OSPFv2, FHRP (HSRP/VRRP), and WAN Operations](11-ospfv2-fhrp-and-wan-operations.md)

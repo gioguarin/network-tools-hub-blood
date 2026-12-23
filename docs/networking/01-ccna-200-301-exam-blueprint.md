@@ -1,6 +1,6 @@
 ---
-title: "CCNA 200-301 Study Blueprint & Exam Cheat Sheet"
-category: "ccna"
+title: "01 - CCNA 200-301 Study Blueprint & Exam Cheat Sheet"
+category: "networking"
 tags:
   - ccna
   - networking
@@ -9,7 +9,7 @@ tags:
   - moc
 ---
 
-# CCNA 200-301 Study Blueprint & Exam Cheat Sheet
+# 01 - CCNA 200-301 Study Blueprint & Exam Cheat Sheet
 
 This Map of Content organizes every **Cisco CCNA (200-301 v1.1)** topic in the vault with high-yield exam tables, CLI verification commands, and direct links to hands-on workbench labs.
 
@@ -17,12 +17,12 @@ This Map of Content organizes every **Cisco CCNA (200-301 v1.1)** topic in the v
 
 | Domain | Weight | Core Vault Guides |
 | :--- | ---: | :--- |
-| 1.0 Network Fundamentals | `20%` | [01 - IPv4 and Subnetting](../networking/01-ipv4-and-subnetting.md), [02 - VLSM Planning](../networking/02-vlsm-and-address-planning.md), [10 - IPv6, SLAAC & NDP](../networking/10-ipv6-addressing-slaac-and-ndp.md) |
-| 2.0 Network Access | `20%` | [03 - Switching, VLANs, ARP & MTU](../networking/03-osi-tcpip-and-switching.md), [09 - STP, EtherChannel & L2 Security](../networking/09-stp-etherchannel-and-l2-security.md), [13 - Wireless 802.11 & WLC](../networking/13-wireless-80211-wlc-and-automation.md) |
-| 3.0 IP Connectivity | `25%` | [04 - Routing & Longest-Prefix Match](../routing/04-routing-and-longest-prefix-match.md), [12 - OSPFv2, FHRP & WAN](../routing/12-ospfv2-fhrp-and-wan-operations.md), [05 - BGP & Looking Glass](../routing/05-bgp-and-looking-glass.md) |
-| 4.0 IP Services | `10%` | [11 - NAT, DHCP, NTP, Syslog & SNMP](../networking/11-nat-dhcp-ntp-and-ip-services.md), [06 - DNS, Ping & Traceroute](../diagnostics/06-dns-ping-and-traceroute.md) |
-| 5.0 Security Fundamentals | `15%` | [08 - Network Defense & ACLs](../security/08-network-defense-and-acls.md), [09 - DHCP Snooping & DAI](../networking/09-stp-etherchannel-and-l2-security.md), [15 - AAA, RADIUS/TACACS+ & VPNs](../security/15-iam-zero-trust-and-vpn-architecture.md) |
-| 6.0 Automation & Programmability | `10%` | [13 - REST APIs, JSON, Ansible & SDN](../networking/13-wireless-80211-wlc-and-automation.md) |
+| 1.0 Network Fundamentals | `20%` | [02 - IPv4 and Subnetting](02-ipv4-and-subnetting.md), [03 - VLSM Planning](03-vlsm-and-address-planning.md), [06 - IPv6, SLAAC & NDP](06-ipv6-addressing-slaac-and-ndp.md), [09 - L1 Counters, PoE & Spine-Leaf](09-l1-troubleshooting-qos-and-campus-design.md) |
+| 2.0 Network Access | `20%` | [04 - Switching, VLANs, ARP & MTU](04-osi-tcpip-and-switching.md), [05 - STP, EtherChannel & L2 Security](05-stp-etherchannel-and-l2-security.md), [08 - Wireless 802.11 & WLC](08-wireless-80211-wlc-and-automation.md) |
+| 3.0 IP Connectivity | `25%` | [10 - Routing & Longest-Prefix Match](../routing/10-routing-and-longest-prefix-match.md), [11 - OSPFv2, FHRP & WAN](../routing/11-ospfv2-fhrp-and-wan-operations.md), [12 - BGP & Looking Glass](../routing/12-bgp-and-looking-glass.md) |
+| 4.0 IP Services | `10%` | [07 - NAT, DHCP, NTP, Syslog & SNMP](07-nat-dhcp-ntp-and-ip-services.md), [09 - QoS PHB & Policing/Shaping](09-l1-troubleshooting-qos-and-campus-design.md), [13 - DNS, Ping & Traceroute](../diagnostics/13-dns-ping-and-traceroute.md) |
+| 5.0 Security Fundamentals | `15%` | [16 - Network Defense & ACLs](../security/16-network-defense-and-acls.md), [05 - DHCP Snooping & DAI](05-stp-etherchannel-and-l2-security.md), [18 - AAA, RADIUS/TACACS+ & VPNs](../security/18-iam-zero-trust-and-vpn-architecture.md) |
+| 6.0 Automation & Programmability | `10%` | [08 - REST APIs, JSON, Ansible & SDN](08-wireless-80211-wlc-and-automation.md) |
 
 ## 2. High-Yield Protocol, Port & Multicast Table
 
@@ -57,4 +57,4 @@ show ip nat translations             ! Inside Local, Inside Global, Outside Loca
 show access-lists                    ! ACE sequence numbers and live packet match counters
 ```
 
-Return to: [Curriculum Index](../INDEX.md)
+Next: [02 - IPv4 and Subnetting Fundamentals](02-ipv4-and-subnetting.md)

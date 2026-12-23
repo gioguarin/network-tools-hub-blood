@@ -1,5 +1,5 @@
 ---
-title: "03 - Switching, VLANs, ARP, and MTU"
+title: "04 - Switching, VLANs, ARP, and MTU"
 category: "networking"
 tags:
   - networking
@@ -9,7 +9,7 @@ tags:
   - mtu
 ---
 
-# 03 - Switching, VLANs, ARP, and MTU
+# 04 - Switching, VLANs, ARP, and MTU
 
 Most day-to-day enterprise outages look like "the network is down" at first glance, yet stem from four concrete Layer 2 / Layer 3 boundary mechanics.
 
@@ -42,4 +42,4 @@ Standard Ethernet payload **MTU** is `1500` bytes (`1460`-byte TCP MSS after 20B
 - Symptom of **PMTUD blackhole** (ICMP Type 3 Code 4 *"Fragmentation Needed"* blocked by a firewall): **`ping` and SSH login prompts succeed, while `https://` page loads or `scp` transfers hang right after TLS ClientHello/ServerHello!**
 - Fix: Permit ICMP Type 3 Code 4 (and ICMPv6 Packet Too Big) end-to-end, and clamp TCP MSS on tunnel interfaces (`ip tcp adjust-mss 1360`).
 
-Next: [04 - Routing and Longest-Prefix Match](../routing/04-routing-and-longest-prefix-match.md)
+Next: [05 - STP, EtherChannel, and Layer 2 Security](05-stp-etherchannel-and-l2-security.md)

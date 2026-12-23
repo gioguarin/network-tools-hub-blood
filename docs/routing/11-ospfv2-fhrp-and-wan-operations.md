@@ -1,5 +1,5 @@
 ---
-title: "12 - OSPFv2, FHRP (HSRP/VRRP), and WAN Operations"
+title: "11 - OSPFv2, FHRP (HSRP/VRRP), and WAN Operations"
 category: "routing"
 tags:
   - ccna
@@ -9,7 +9,7 @@ tags:
   - routing
 ---
 
-# 12 - OSPFv2, FHRP (HSRP/VRRP), and WAN Operations
+# 11 - OSPFv2, FHRP (HSRP/VRRP), and WAN Operations
 
 ## 1. Single-Area OSPFv2 (`Area 0`, IP Protocol `89`, AD `110`)
 
@@ -62,4 +62,4 @@ End hosts usually take a single default-gateway IPv4 address. FHRPs let two or m
 
 > **Design Rule**: Align the **HSRP Active Router** with the **STP Root Bridge** for each VLAN so L2 frames do not trombone across an extra inter-switch trunk before hitting the default gateway.
 
-Next: [13 - Wireless 802.11, WLC Architecture, and Network Automation](../networking/13-wireless-80211-wlc-and-automation.md)
+Next: [12 - BGP Fundamentals and Looking Glass](12-bgp-and-looking-glass.md)

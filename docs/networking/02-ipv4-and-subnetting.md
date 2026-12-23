@@ -1,5 +1,5 @@
 ---
-title: "01 - IPv4 and Subnetting Fundamentals"
+title: "02 - IPv4 and Subnetting Fundamentals"
 category: "networking"
 tags:
   - networking
@@ -8,7 +8,7 @@ tags:
   - rfc-3021
 ---
 
-# 01 - IPv4 and Subnetting Fundamentals
+# 02 - IPv4 and Subnetting Fundamentals
 
 An IPv4 address is an unsigned 32-bit integer written as four 8-bit octets (`0..255`). A CIDR prefix `/N` (`0..32`) marks how many leading bits identify the **Network (`N`)** versus the **Host (`H`)**: `host_bits = 32 - N`.
 
@@ -47,4 +47,4 @@ You never need a calculator on an exam or outage bridge if you memorize the powe
 
 > **Why `/31` has `2` usable hosts**: On a point-to-point link between exactly two routers, there is no shared broadcast medium. RFC 3021 permits both the `...0` and `...1` host bit addresses as router interfaces, doubling point-to-point IPv4 efficiency over `/30`.
 
-Next: [02 - VLSM and Address Planning](02-vlsm-and-address-planning.md)
+Next: [03 - VLSM and Address Planning](03-vlsm-and-address-planning.md)

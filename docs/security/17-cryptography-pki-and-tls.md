@@ -1,5 +1,5 @@
 ---
-title: "14 - Cryptography, PKI, Certificates, and TLS 1.3"
+title: "17 - Cryptography, PKI, Certificates, and TLS 1.3"
 category: "security"
 tags:
   - security-plus
@@ -9,7 +9,7 @@ tags:
   - certificates
 ---
 
-# 14 - Cryptography, PKI, Certificates, and TLS 1.3
+# 17 - Cryptography, PKI, Certificates, and TLS 1.3
 
 ## 1. Choosing the Right Cryptographic Primitive
 
@@ -47,4 +47,4 @@ TLS 1.3 removed all static RSA / CBC / SHA-1 cipher suites, encrypts server cert
 3. **Client Finished + Application Data**: Client verifies CA chain, SAN hostname, validity window, and signature, then transmits encrypted HTTP data immediately.
 4. **mTLS (Mutual TLS)**: Server additionally sends `CertificateRequest`, and the client presents its own X.509 certificate + `CertificateVerify` - standard for Zero-Trust service-to-service APIs.
 
-Next: [15 - IAM, AAA, Zero Trust, and VPN Architecture](15-iam-zero-trust-and-vpn-architecture.md)
+Next: [18 - IAM, AAA, Zero Trust, and VPN Architecture](18-iam-zero-trust-and-vpn-architecture.md)

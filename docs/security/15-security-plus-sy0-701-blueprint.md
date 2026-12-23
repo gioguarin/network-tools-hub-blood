@@ -1,5 +1,5 @@
 ---
-title: "CompTIA Security+ (SY0-701) Study Blueprint & Port Matrix"
+title: "15 - CompTIA Security+ (SY0-701) Study Blueprint & Port Matrix"
 category: "security"
 tags:
   - security-plus
@@ -9,7 +9,7 @@ tags:
   - moc
 ---
 
-# CompTIA Security+ (SY0-701) Study Blueprint & Port Matrix
+# 15 - CompTIA Security+ (SY0-701) Study Blueprint & Port Matrix
 
 This Map of Content organizes every **CompTIA Security+ (SY0-701)** objective across the vault into practical, vendor-neutral defensive engineering notes.
 
@@ -17,11 +17,11 @@ This Map of Content organizes every **CompTIA Security+ (SY0-701)** objective ac
 
 | Domain | Weight | Vault Study Guides |
 | :--- | ---: | :--- |
-| 1.0 General Security Concepts | `12%` | CIA Triad, AAA, Non-Repudiation, Control Types & [14 - Cryptography, PKI & TLS](14-cryptography-pki-and-tls.md) |
-| 2.0 Threats, Vulnerabilities & Mitigations | `22%` | [16 - Threat Actors, Attacks, MITRE ATT&CK, SIEM & IR](16-threats-mitre-siem-and-incident-response.md), [09 - L2 Spoofing, DHCP Snooping & DAI](../networking/09-stp-etherchannel-and-l2-security.md) |
-| 3.0 Security Architecture | `18%` | [08 - Stateless ACLs, Stateful Firewalls & CoPP](08-network-defense-and-acls.md), [15 - IAM, Zero Trust & VPN Architecture](15-iam-zero-trust-and-vpn-architecture.md), [13 - WPA3 & 802.1X Wireless](../networking/13-wireless-80211-wlc-and-automation.md) |
-| 4.0 Security Operations | `28%` | [06 - DNS, Ping & Traceroute](../diagnostics/06-dns-ping-and-traceroute.md), [07 - tcpdump & Wireshark Triage](../diagnostics/07-pcap-and-wireshark-triage.md), [16 - SIEM, SOAR & Incident Response](16-threats-mitre-siem-and-incident-response.md) |
-| 5.0 Security Program Management & Oversight | `20%` | Risk Management (`SLE = AV * EF`, `ALE = SLE * ARO`), Governance, Compliance & Third-Party Risk below |
+| 1.0 General Security Concepts | `12%` | CIA Triad, AAA, Non-Repudiation, Control Types & [17 - Cryptography, PKI & TLS](17-cryptography-pki-and-tls.md) |
+| 2.0 Threats, Vulnerabilities & Mitigations | `22%` | [19 - Threat Actors, Attacks, MITRE ATT&CK, SIEM & IR](19-threats-mitre-siem-and-incident-response.md), [05 - L2 Spoofing, DHCP Snooping & DAI](../networking/05-stp-etherchannel-and-l2-security.md) |
+| 3.0 Security Architecture | `18%` | [16 - Stateless ACLs, Stateful Firewalls & CoPP](16-network-defense-and-acls.md), [18 - IAM, Zero Trust & VPN Architecture](18-iam-zero-trust-and-vpn-architecture.md), [08 - WPA3 & 802.1X Wireless](../networking/08-wireless-80211-wlc-and-automation.md), [20 - Cloud & SASE](20-cloud-sase-governance-and-compliance.md) |
+| 4.0 Security Operations | `28%` | [13 - DNS, Ping & Traceroute](../diagnostics/13-dns-ping-and-traceroute.md), [14 - tcpdump & Wireshark Triage](../diagnostics/14-pcap-and-wireshark-triage.md), [19 - SIEM, SOAR & Incident Response](19-threats-mitre-siem-and-incident-response.md) |
+| 5.0 Security Program Management & Oversight | `20%` | [20 - Governance, Risk Math (SLE/ALE) & Compliance](20-cloud-sase-governance-and-compliance.md) |
 
 ## 2. Security Control Categories vs. Control Functions
 
@@ -59,4 +59,4 @@ Exam questions pair one **Category** (*how* it is implemented) with one **Functi
 - **RPO (Recovery Point Objective)**: Maximum tolerable *data loss window* measured backwards in time (determines backup/replication frequency!).
 - **MTBF** (Mean Time Between Failures - reliability) vs. **MTTR** (Mean Time To Repair/Recover).
 
-Return to: [Curriculum Index](../INDEX.md)
+Next: [16 - Network Defense, ACLs, and Change Hygiene](16-network-defense-and-acls.md)

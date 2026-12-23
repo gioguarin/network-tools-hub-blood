@@ -1,5 +1,5 @@
 ---
-title: "10 - IPv6 Addressing, SLAAC, and Neighbor Discovery"
+title: "06 - IPv6 Addressing, SLAAC, and Neighbor Discovery"
 category: "networking"
 tags:
   - ccna
@@ -9,7 +9,7 @@ tags:
   - dhcpv6
 ---
 
-# 10 - IPv6 Addressing, SLAAC, and Neighbor Discovery
+# 06 - IPv6 Addressing, SLAAC, and Neighbor Discovery
 
 IPv6 uses **128-bit** addresses written as **eight 16-bit hexadecimal quartets** (`hextets`, separated by `:`), eliminating NAT scarcity, broadcast storms, and IPv4 header checksums at transit routers.
 
@@ -57,4 +57,4 @@ Controlled by flags inside the router's **RA (`ICMPv6 Type 134`)**:
 | **Stateless DHCPv6** | `A=1, O=1, M=0` | SLAAC from RA (`fe80::` gateway) | DHCPv6 server (`UDP 546/547`) supplies DNS only (no IP lease state) |
 | **Stateful DHCPv6** | `A=0, M=1` | IPv6 address leased by DHCPv6 server; **Default Gateway still comes from RA!** | DHCPv6 server |
 
-Next: [11 - NAT, DHCP, NTP, Syslog, and SNMP Operations](11-nat-dhcp-ntp-and-ip-services.md)
+Next: [07 - NAT, DHCP, NTP, Syslog, and SNMP Operations](07-nat-dhcp-ntp-and-ip-services.md)

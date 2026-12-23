@@ -111,12 +111,12 @@ test "Obsidian folder export, Notion ZIP round-trip, fuzzy search, and zip-slip 
         std.sys.Fs.make_dir_all("/mem/docs/networking")?
         std.sys.Fs.make_dir_all("/mem/docs/routing")?
         std.sys.write_text(
-            "/mem/docs/networking/01-ipv4-and-subnetting.md",
-            "---\ntitle: \"IPv4 and Subnetting\"\n---\n\n# IPv4 and Subnetting\n",
+            "/mem/docs/networking/02-ipv4-and-subnetting.md",
+            "---\ntitle: \"02 - IPv4 and Subnetting\"\n---\n\n# 02 - IPv4 and Subnetting\n",
         )?
         std.sys.write_text(
-            "/mem/docs/routing/05-bgp-and-looking-glass.md",
-            "---\ntitle: \"BGP Looking Glass Guide\"\n---\n\n# BGP Looking Glass Guide\n",
+            "/mem/docs/routing/12-bgp-and-looking-glass.md",
+            "---\ntitle: \"12 - BGP Looking Glass Guide\"\n---\n\n# 12 - BGP Looking Glass Guide\n",
         )?
 
         let sub = calculate_subnet("10.20.30.41", "/31")?
@@ -133,7 +133,7 @@ test "Obsidian folder export, Notion ZIP round-trip, fuzzy search, and zip-slip 
         assert all.len() == 4
         let bgp_hits = fuzzy_search_docs(all, "bgp", 5)
         assert !bgp_hits.is_empty()
-        assert bgp_hits[0].scoped_path == "docs/routing/05-bgp-and-looking-glass.md"
+        assert bgp_hits[0].scoped_path == "docs/routing/12-bgp-and-looking-glass.md"
 
         // Export Obsidian folder vault
         let dir_stats = export_bundle_folder(roots, "/mem/exports/obsidian-vault")?
@@ -141,7 +141,7 @@ test "Obsidian folder export, Notion ZIP round-trip, fuzzy search, and zip-slip 
         assert dir_stats.vault_notes_exported == 2
         assert dir_stats.total_files == 5
         let index_txt = std.sys.Fs.read_text("/mem/exports/obsidian-vault/INDEX.md")?
-        assert index_txt.contains("curriculum/routing/05-bgp-and-looking-glass.md")
+        assert index_txt.contains("curriculum/routing/12-bgp-and-looking-glass.md")
         assert index_txt.contains("vault/labs/subnet-10-20-30-40-31.md")
 
         // Export Notion .zip bundle and round-trip import into a clean vault
@@ -180,7 +180,15 @@ test "built-in CCNA and Security+ study vault has 20 guides and zero broken inte
         }
         let roots = VaultRoots { docs_base: docs_dir, vault_base: "$docs_dir/__nonexistent_vault__" }
         let docs = list_knowledge_docs(roots)
-        assert docs.len() >= 20
+        assert docs.len() == 22
+        assert docs[0].scoped_path == "docs/START_HERE.md"
+        assert docs[1].scoped_path == "docs/INDEX.md"
+        // Verify strict 01..20 sequential ordering across all 4 curriculum folders!
+        for gi in 1..=20u64 {
+            let entry = docs[gi + 1]
+            let expected_rank = 10u64 + gi
+            assert doc_sort_rank(entry) == expected_rank
+        }
         let known: Set<str> = Set.new()
         for d in docs {
             known.insert(d.scoped_path.clone())

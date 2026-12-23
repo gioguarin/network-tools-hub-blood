@@ -1,5 +1,5 @@
 ---
-title: "06 - DNS, Ping, and Traceroute Interpretation"
+title: "13 - DNS, Ping, and Traceroute Interpretation"
 category: "diagnostics"
 tags:
   - networking
@@ -9,7 +9,7 @@ tags:
   - troubleshooting
 ---
 
-# 06 - DNS, Ping, and Traceroute Interpretation
+# 13 - DNS, Ping, and Traceroute Interpretation
 
 ## 1. How Not to Misread `traceroute`
 
@@ -30,4 +30,4 @@ tags:
 | `dig +trace example.com A` | Walks `.` root -> TLD -> authoritative nameservers to spot delegation or DNSSEC `SERVFAIL` breaks |
 | `dig -x 1.1.1.1` | Reverse `PTR` lookup (`in-addr.arpa` / `ip6.arpa`) |
 
-Next: [07 - Packet Capture (`tcpdump` & Wireshark) Triage](07-pcap-and-wireshark-triage.md)
+Next: [14 - Packet Capture (tcpdump & Wireshark) Triage](14-pcap-and-wireshark-triage.md)

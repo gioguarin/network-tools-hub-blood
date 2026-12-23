@@ -1,5 +1,5 @@
 ---
-title: "18 - L1 Troubleshooting, CDP/LLDP, PoE, QoS, and Campus Design"
+title: "09 - L1 Troubleshooting, CDP/LLDP, PoE, QoS, and Campus Design"
 category: "networking"
 tags:
   - ccna
@@ -10,7 +10,7 @@ tags:
   - spine-leaf
 ---
 
-# 18 - L1 Troubleshooting, CDP/LLDP, PoE, QoS, and Campus Design
+# 09 - L1 Troubleshooting, CDP/LLDP, PoE, QoS, and Campus Design
 
 ## 1. Reading `show interfaces` Error Counters
 
@@ -53,4 +53,4 @@ tags:
   - **Spines NEVER connect directly to other Spines**, and **Leaves NEVER connect directly to other Leaves** (except dedicated MLAG peer links).
   - Predictable **constant 2-hop East-West latency** (`Leaf A -> any Spine -> Leaf B`) for VM/microservice/storage traffic.
 
-Return to: [CCNA 200-301 Study Blueprint](../ccna/00-ccna-200-301-exam-blueprint.md)
+Next: [10 - Routing and Longest-Prefix Match (LPM)](../routing/10-routing-and-longest-prefix-match.md)

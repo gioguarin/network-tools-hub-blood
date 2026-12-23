@@ -1,5 +1,5 @@
 ---
-title: "08 - Network Defense, ACLs, and Change Hygiene"
+title: "16 - Network Defense, ACLs, and Change Hygiene"
 category: "security"
 tags:
   - networking
@@ -8,7 +8,7 @@ tags:
   - firewall
 ---
 
-# 08 - Network Defense, ACLs, and Change Hygiene
+# 16 - Network Defense, ACLs, and Change Hygiene
 
 ## 1. Stateless Router ACLs vs. Stateful Firewalls
 
@@ -30,4 +30,4 @@ Router ACLs and OSPF `network` statements often use **wildcard masks** (`255.255
    - Record **pre-change baseline** (`show ip bgp summary`, interface error counters, route counts, active sessions) before touching config.
    - Define an explicit **rollback trigger and command** (`commit confirmed 5` on JunOS or timed reload/archive rollback) so an accidental management lockout self-recovers.
 
-Return to: [Curriculum Index](../INDEX.md)
+Next: [17 - Cryptography, PKI, Certificates, and TLS 1.3](17-cryptography-pki-and-tls.md)

@@ -71,7 +71,7 @@ pub fn run_demo_report() -> str {
         let scheme_blocked = (try { validate_external_url("ms-msdt:/id PCWDiagnostic")? }).is_err()
         let rs_ok = (try { validate_route_server_host("route-server.he.net")? }).is_ok()
         let crlf_blocked = (try { validate_bgp_command("show ip bgp 1.1.1.1\r\nconfigure terminal")? }).is_err()
-        let rel_ok = resolve_relative_md_link("docs/routing/05-bgp-and-looking-glass.md", "./04-routing-and-longest-prefix-match.md") ?? ""
+        let rel_ok = resolve_relative_md_link("docs/routing/12-bgp-and-looking-glass.md", "./10-routing-and-longest-prefix-match.md") ?? ""
         let clamped = clamp_ping_count(999)
         let log_tail = append_capped_lines("line1\nline2\n", "line3", 2)
         let dns_spec_ok = (try { build_diag_spec(.DnsLookup { record_type: .A }, "route-server.he.net")? }).is_ok()

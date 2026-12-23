@@ -1,5 +1,5 @@
 ---
-title: "07 - Packet Capture (tcpdump & Wireshark) Triage"
+title: "14 - Packet Capture (tcpdump & Wireshark) Triage"
 category: "diagnostics"
 tags:
   - networking
@@ -8,7 +8,7 @@ tags:
   - pcap
 ---
 
-# 07 - Packet Capture (`tcpdump` & Wireshark) Triage
+# 14 - Packet Capture (`tcpdump` & Wireshark) Triage
 
 Packets on the wire settle arguments between network, firewall, and application teams in minutes.
 
@@ -33,4 +33,4 @@ sudo tcpdump -i en0 -nn -s 0 -c 500 -w triage.pcap 'host 192.0.2.10'
 | TLS handshake inspection | `tls.handshake.type == 1` | Inspect `ClientHello` SNI, ALPN, and TLS version without decrypting payload. |
 | DNS error responses | `dns.flags.response == 1 && dns.flags.rcode != 0` | Spots `NXDOMAIN` (`3`), `SERVFAIL` (`2`), or `REFUSED` (`5`). |
 
-Next: [08 - Network Defense, ACLs, and Change Hygiene](../security/08-network-defense-and-acls.md)
+Next: [15 - CompTIA Security+ (SY0-701) Study Blueprint & Port Matrix](../security/15-security-plus-sy0-701-blueprint.md)

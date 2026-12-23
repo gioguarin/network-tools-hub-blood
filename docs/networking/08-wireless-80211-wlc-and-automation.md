@@ -1,5 +1,5 @@
 ---
-title: "13 - Wireless 802.11, WLC Architecture, and Network Automation"
+title: "08 - Wireless 802.11, WLC Architecture, and Network Automation"
 category: "networking"
 tags:
   - ccna
@@ -11,7 +11,7 @@ tags:
   - restconf
 ---
 
-# 13 - Wireless 802.11, WLC Architecture, and Network Automation
+# 08 - Wireless 802.11, WLC Architecture, and Network Automation
 
 ## 1. RF Bands, Non-Overlapping Channels & AP Architectures
 
@@ -56,4 +56,4 @@ tags:
 - **`NETCONF`**: Runs over **`SSH` (`TCP 830`)**, encodes YANG data models in **`XML`**.
 - **`RESTCONF`**: Runs over **`HTTPS` (`TCP 443`)**, encodes YANG data models in **`JSON`** (`application/yang-data+json`) or **`XML`**.
 
-Return to: [CCNA 200-301 Study Blueprint](../ccna/00-ccna-200-301-exam-blueprint.md)
+Next: [09 - L1 Troubleshooting, CDP/LLDP, PoE, QoS, and Campus Design](09-l1-troubleshooting-qos-and-campus-design.md)

@@ -1,5 +1,5 @@
 ---
-title: "17 - Cloud Security, SASE, Governance, and Compliance"
+title: "20 - Cloud Security, SASE, Governance, and Compliance"
 category: "security"
 tags:
   - security-plus
@@ -10,7 +10,7 @@ tags:
   - risk
 ---
 
-# 17 - Cloud Security, SASE, Governance, and Compliance
+# 20 - Cloud Security, SASE, Governance, and Compliance
 
 ## 1. Cloud Shared Responsibility Matrix (`IaaS` vs. `PaaS` vs. `SaaS`)
 
@@ -53,4 +53,4 @@ The customer **always** retains responsibility for **Data, Classification, Ident
 - **`SOC 2 Type I` vs. `Type II`**: Type I audits control *design at a single point in time*; **Type II** audits operational *effectiveness over a 6-12 month observation period*.
 - **Team Colors**: **Red Team** (offensive adversary emulation), **Blue Team** (defensive SOC/IR), **Purple Team** (collaborative offensive+defensive detection tuning), **White Team** (exercise referees, rules of engagement, management oversight).
 
-Return to: [CompTIA Security+ Study Blueprint](00-security-plus-sy0-701-blueprint.md)
+Return to: [Master Curriculum Index (Guides 01 - 20)](../INDEX.md)
