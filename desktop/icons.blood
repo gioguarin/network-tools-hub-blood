@@ -257,48 +257,76 @@ pub fn draw_icon_nav_arrow(mut v: ui.View<DesktopMsg>, key: str, forward: bool, 
     }
 }
 
-/// VS Code TitleBar Layout Icon: Toggle Left Sidebar (`16x16`).
+/// VS Code TitleBar Layout Icon: Sleek 14x14 Toggle Primary Side Bar (`1px` crisp wireframe).
 pub fn draw_icon_layout_sidebar(mut v: ui.View<DesktopMsg>, key: str, open: bool, ink: ui.Color) {
-    v.stack(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed(14.0), h: .Fixed(14.0) }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect {
-            at: ui.Rect { x: 1.5, y: 2.5, w: 13.0, h: 11.0 },
+            at: ui.Rect { x: 1.0, y: 2.0, w: 12.0, h: 10.0 },
             fill: ui.Color.clear(),
-            radius: 2.0,
-            border_w: 1.35,
+            radius: 1.5,
+            border_w: 1.15,
             border_color: ink,
         })
         if open {
             let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect { x: 2.5, y: 3.5, w: 4.0, h: 9.0 },
-                fill: ink.with_alpha(0.55),
-                radius: 1.0,
+                at: ui.Rect { x: 2.0, y: 3.0, w: 3.4, h: 8.0 },
+                fill: ink,
+                radius: 0.5,
             })
         }
-        v.canvas_static("div", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
-            c.line(pt(6.6, 3.0), pt(6.6, 13.0), stroke_round(ink, 1.25))
+        v.canvas_static("div", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+            c.line(pt(5.6, 2.4), pt(5.6, 11.6), stroke_round(ink, 1.1))
         }
     }
 }
 
-/// VS Code TitleBar Layout Icon: Toggle Bottom Terminal Drawer (`16x16`).
+/// VS Code TitleBar Layout Icon: Sleek 14x14 Toggle Bottom Panel (`1px` crisp wireframe).
 pub fn draw_icon_layout_terminal(mut v: ui.View<DesktopMsg>, key: str, open: bool, ink: ui.Color) {
-    v.stack(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed(14.0), h: .Fixed(14.0) }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect {
-            at: ui.Rect { x: 1.5, y: 2.5, w: 13.0, h: 11.0 },
+            at: ui.Rect { x: 1.0, y: 2.0, w: 12.0, h: 10.0 },
             fill: ui.Color.clear(),
-            radius: 2.0,
-            border_w: 1.35,
+            radius: 1.5,
+            border_w: 1.15,
             border_color: ink,
         })
         if open {
             let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect { x: 2.5, y: 9.4, w: 11.0, h: 3.1 },
-                fill: ink.with_alpha(0.55),
-                radius: 1.0,
+                at: ui.Rect { x: 2.0, y: 8.2, w: 10.0, h: 2.8 },
+                fill: ink,
+                radius: 0.5,
             })
         }
-        v.canvas_static("div", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
-            c.line(pt(2.0, 9.2), pt(14.0, 9.2), stroke_round(ink, 1.25))
+        v.canvas_static("div", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+            c.line(pt(1.4, 8.0), pt(12.6, 8.0), stroke_round(ink, 1.1))
         }
+    }
+}
+
+/// Compact 14x14 Sun/Moon icon for the VS Code TitleBar right control strip.
+pub fn draw_icon_titlebar_theme(mut v: ui.View<DesktopMsg>, key: str, dark_mode: bool, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+        let st = stroke_round(ink, 1.2)
+        if dark_mode {
+            c.arc(pt(7.3, 7.0), 4.0, 0.55, 5.15, st)
+            c.quad_bezier(pt(9.3, 3.5), pt(6.0, 6.8), pt(10.8, 9.1), st)
+        } else {
+            c.arc(pt(7.0, 7.0), 2.5, 0.0, ICON_TAU, st)
+            c.line(pt(7.0, 1.6), pt(7.0, 3.0), st)
+            c.line(pt(7.0, 11.0), pt(7.0, 12.4), st)
+            c.line(pt(1.6, 7.0), pt(3.0, 7.0), st)
+            c.line(pt(11.0, 7.0), pt(12.4, 7.0), st)
+        }
+    }
+}
+
+/// Crisp 12x12 Hash `#` Tag icon for clickable tag pills and Tag Explorer grid.
+pub fn draw_icon_tag_hash(mut v: ui.View<DesktopMsg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        let st = stroke_round(ink, 1.25)
+        c.line(pt(4.4, 2.2), pt(3.6, 9.8), st)
+        c.line(pt(8.4, 2.2), pt(7.6, 9.8), st)
+        c.line(pt(2.2, 4.6), pt(9.8, 4.6), st)
+        c.line(pt(2.0, 7.5), pt(9.6, 7.5), st)
     }
 }

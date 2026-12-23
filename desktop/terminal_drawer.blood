@@ -423,19 +423,18 @@ pub fn draw_terminal_drawer(
                     font: ui.Font.sized(11.5, if is_act { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }),
                 })
                 let title_disp = if tab.is_running { "${tab.title} *" } else { tab.title.clone() }
-                v.row("ttab_$i", ui.Box { align: .Center, gap: 6.0, style: tab_st }) { mut v =>
+                v.row("ttab_$i", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 6.0, style: tab_st }) { mut v =>
                     v.on_click(.TermSelectTab { index: i })
                     v.text("ttl", title_disp, tab_txt)
                 }
             }
 
             let add_st = v.style(ui.Style {
-                pad: ui.Insets.xy(6.0, 5.0),
                 radius: 4.0,
                 bg: .Some(p.header_bg),
                 hover_bg: .Some(p.hover_bg),
             })
-            v.row("btn_term_new", ui.Box { align: .Center, style: add_st }) { mut v =>
+            v.row("btn_term_new", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: add_st }) { mut v =>
                 v.on_click(.TermNewTab)
                 draw_icon_plus(mut v, "p", p.text_primary)
             }
@@ -477,7 +476,7 @@ pub fn draw_terminal_drawer(
                     border: .Some(p.border),
                 })
                 let chip_txt = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(11.0, ui.FACE_MONO) })
-                v.row("tchip_$ci", ui.Box { align: .Center, style: chip_st }) { mut v =>
+                v.row("tchip_$ci", ui.Box { w: .Hug, h: .Hug, align: .Center, style: chip_st }) { mut v =>
                     v.on_click(.TermRunQuick { command: chip_cmd })
                     v.text("c", chip_lbl, chip_txt)
                 }

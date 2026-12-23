@@ -1,4 +1,4 @@
-# Network Tools Hub (Blood Edition v0.3.0)
+# Network Tools Hub (Blood Edition v0.3.1)
 
 An open-source, capability-isolated **Obsidian-Style Network Administration, CCNA & Security+ Workbench** with a **VS Code-Style Pop-Up Bottom Terminal**, written in [Blood `v0.0.19`](https://github.com/anomalyco/blood/releases/tag/v0.0.19) with a **native Apple Silicon Metal desktop app (`~2.3 MB`)**, a **zero-FFI cross-platform CLI (`~950 KB`)**, **20 pre-baked CCNA (200-301) & CompTIA Security+ (SY0-701) Markdown study guides**, **12 interactive practice drills**, and **100% portable Markdown study bundles** that move cleanly into **Obsidian** or **Notion**.
 
@@ -14,7 +14,7 @@ Replaces a ~200+ MB Electron + `node-pty` prototype with two clean Blood workspa
 ## Key Features for CCNA, Security+ & Network Admin Learners
 
 1. **Obsidian-Style Markdown Study Vault (`Preview` | `Split` | `Edit`)** ([`desktop/markdown_workbench.blood`](./desktop/markdown_workbench.blood), [`docs/`](./docs/INDEX.md))
-   - Opens directly into a collapsible dual-root folder Explorer (`PRE-BAKED CURRICULUM` + `MY PERSONAL VAULT`) with instant `pkg/fuzzy` search, YAML frontmatter tag pills (`#ccna`, `#security-plus`), clickable internal `[Markdown Links]` with Back/Forward document history, and one-click **Fork & Edit in My Vault**.
+   - Opens directly into a collapsible dual-root folder Explorer (`PRE-BAKED CURRICULUM` + `MY PERSONAL VAULT`) with instant `pkg/fuzzy` search, structured GFM table & callout & code-card rendering, clickable YAML `#tag` pills (`#ccna`, `#security-plus`, `#ospf`, `#bgp`, `#pki`, `#zero-trust`) that open a **2-Column Related Documents Investigation Grid**, clickable internal `[Markdown Links]` with Back/Forward document history, and one-click **Fork & Edit in Vault**.
    - Multiline `ui.doc.Document` editor supporting **Preview**, **50/50 Live Split**, and **Edit** modes with Undo/Redo (`Cmd+Z` / `Cmd+Shift+Z`), auto-continuing `- ` Markdown bullets, and `+ Subnet Block` snippet insertion.
    - **Mouse-Draggable Side Panel**: Drag the vertical splitter sash between `180pt` and `560pt` (`Cmd+B` to toggle).
 2. **VS Code-Style Pop-Up Bottom Terminal Drawer** ([`desktop/terminal_drawer.blood`](./desktop/terminal_drawer.blood))
