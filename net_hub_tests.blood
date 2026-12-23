@@ -1,0 +1,876 @@
+namespace net_hub
+
+// ============================================================================
+// 1. Fixed Fixtures: Subnet Calculator & CIDR Membership Checker
+// ============================================================================
+
+test "subnet fixtures: /24, RFC 3021 /31, /32, /0, loopback, and binary column alignment" {
+    let lan = calculate_subnet("192.168.1.45", "/24")?
+    assert lan.network_address == "192.168.1.0"
+    assert lan.broadcast_address == "192.168.1.255"
+    assert lan.subnet_mask == "255.255.255.0"
+    assert lan.wildcard_mask == "0.0.0.255"
+    assert lan.first_host == "192.168.1.1"
+    assert lan.last_host == "192.168.1.254"
+    assert lan.total_hosts == 256
+    assert lan.usable_hosts == 254
+    assert lan.ip_class == "C"
+    assert lan.ip_binary == "11000000.10101000.00000001.00101101"
+    assert lan.network_binary == "11000000.10101000.00000001.00000000"
+    // Verify padded decimal columns have identical character width to 35-char dotted binary
+    assert lan.ip_decimal_padded.len() == lan.ip_binary.len()
+    assert lan.network_decimal_padded.len() == lan.network_binary.len()
+    assert lan.subnet_mask_decimal_padded.len() == lan.subnet_mask_binary.len()
+
+    // RFC 3021 /31 point-to-point link: both addresses are usable hosts
+    let p2p = calculate_subnet("10.20.30.41", "255.255.255.254")?
+    assert p2p.cidr == 31
+    assert p2p.network_address == "10.20.30.40"
+    assert p2p.broadcast_address == "10.20.30.41"
+    assert p2p.total_hosts == 2
+    assert p2p.usable_hosts == 2
+    assert p2p.first_host == "10.20.30.40"
+    assert p2p.last_host == "10.20.30.41"
+    assert p2p.ip_class == "A"
+
+    // /32 host route
+    let host = calculate_subnet("172.16.5.9", "32")?
+    assert host.usable_hosts == 1
+    assert host.first_host == "172.16.5.9"
+    assert host.last_host == "172.16.5.9"
+    assert host.ip_class == "B"
+
+    // /0 default route without 32-bit overflow
+    let def = calculate_subnet("0.0.0.0", "/0")?
+    assert def.total_hosts == 4_294_967_296u64
+    assert def.usable_hosts == 4_294_967_294u64
+    assert def.ip_class == "Reserved (0.0.0.0/8)"
+
+    // 127.0.0.0/8 loopback classification
+    let lo = calculate_subnet("127.0.0.1", "/8")?
+    assert lo.ip_class == "Loopback (127.0.0.0/8)"
+}
+
+test "subnet validation rejects leading zeros, non-contiguous masks, and out-of-range CIDR" {
+    assert (try { calculate_subnet("010.0.0.1", "/8")? }).is_err()
+    assert (try { calculate_subnet("256.0.0.1", "/8")? }).is_err()
+    assert (try { calculate_subnet("10.0.0.1.2", "/8")? }).is_err()
+    assert (try { calculate_subnet("10.0.0.1", "255.0.255.0")? }).is_err()
+    assert (try { calculate_subnet("10.0.0.1", "/33")? }).is_err()
+    assert (try { calculate_subnet("10.0.0.1", "/08")? }).is_err()
+    assert (try { calculate_subnet("", "/24")? }).is_err()
+}
+
+test "subnet membership checker verifies inside and outside CIDR boundaries" {
+    let inside = check_subnet_membership("192.168.10.254", "192.168.10.0/24")?
+    assert inside.is_within_subnet
+    assert inside.target_network_address == "192.168.10.0"
+    assert inside.target_broadcast_address == "192.168.10.255"
+
+    let outside = check_subnet_membership("192.168.11.1", "192.168.10.0 255.255.255.0")?
+    assert !outside.is_within_subnet
+}
+
+// ============================================================================
+// 2. Fixed Fixtures: External URI & BGP Command Security Guards
+// ============================================================================
+
+test "security guard blocks dangerous URI schemes and allows valid http(s)" {
+    assert validate_external_url("https://route-server.he.net/lg")? == "https://route-server.he.net/lg"
+    assert validate_external_url("http://192.0.2.10:8080/status")? == "http://192.0.2.10:8080/status"
+    assert validate_external_url("https://[2001:db8::1]/bgp")? == "https://[2001:db8::1]/bgp"
+
+    assert (try { validate_external_url("file:///etc/passwd")? }) == .Err(.BlockedScheme { scheme: "file" })
+    assert (try { validate_external_url("smb://attacker.local/share")? }) == .Err(.BlockedScheme { scheme: "smb" })
+    assert (try { validate_external_url("ms-msdt:/id PCWDiagnostic")? }).is_err()
+    assert (try { validate_external_url("javascript:alert(1)")? }) == .Err(.BlockedScheme { scheme: "javascript" })
+    assert (try { validate_external_url("https://evil.example\r\nX-Inj: 1")? }) == .Err(.ControlChar)
+    assert (try { validate_external_url("https://user:pass@example.com/")? }).is_err()
+}
+
+test "security guard blocks BGP CRLF injection, leading dash flags, rogue route servers, and caps output" {
+    assert validate_route_server_host("ROUTE-SERVER.HE.NET")? == "route-server.he.net"
+    assert (try { validate_route_server_host("127.0.0.1")? }) == .Err(.DisallowedRouteServer { host: "127.0.0.1" })
+
+    assert validate_bgp_command("  show   ip   bgp   1.1.1.0/24 ")? == "show ip bgp 1.1.1.0/24"
+    assert validate_bgp_command("show ipv6 bgp 2001:4860:4860::8888/128")? == "show ipv6 bgp 2001:4860:4860::8888/128"
+    assert validate_bgp_command("traceroute route-server.he.net")? == "traceroute route-server.he.net"
+    assert validate_bgp_command("?")? == "?"
+
+    // Reject CRLF command smuggling, leading-dash option injection, and privileged commands
+    assert (try { validate_bgp_command("show ip bgp 1.1.1.1\r\nconfigure terminal")? }) == .Err(.ControlChar)
+    assert (try { validate_bgp_command("ping -c 99999 1.1.1.1")? }).is_err()
+    assert (try { validate_bgp_command("ping -i 0.001")? }).is_err()
+    assert (try { validate_bgp_command("enable")? }).is_err()
+
+    assert clamp_ping_count(-5) == 1
+    assert clamp_ping_count(0) == 1
+    assert clamp_ping_count(4) == 4
+    assert clamp_ping_count(500) == 20
+
+    let capped = append_capped_lines("L1\nL2\nL3\n", "L4\nL5", 3)
+    assert capped == "L3\nL4\nL5"
+}
+
+// ============================================================================
+// 3. Fixed Fixtures: Vault Path Containment & GFM Markdown
+// ============================================================================
+
+test "vault path containment, MemFs read-only docs vs writable vault, relative link safety, and safe GFM Markdown" {
+    // Reject traversal, missing root prefix, Windows drive letters, null bytes, and non-.md files
+    assert (try { resolve_doc_path("/app/docs", "/u/vault", "README.md")? }) == .Err(.MissingRootPrefix)
+    assert (try { resolve_doc_path("/app/docs", "/u/vault", "vault/../../etc/passwd")? }) == .Err(.PathTraversal)
+    assert (try { resolve_doc_path("/app/docs", "/u/vault", "vault\\..\\secret.md")? }) == .Err(.PathTraversal)
+    assert (try { resolve_doc_path("/app/docs", "/u/vault", "C:\\Windows\\win.ini")? }) == .Err(.AbsoluteOrDrivePath)
+    assert (try { resolve_doc_path("/app/docs", "/u/vault", "vault/script.js")? }) == .Err(.NotMarkdown)
+    assert (try { resolve_doc_path("/app/docs", "/u/vault", "vault/note.md\0.txt")? }) == .Err(.NullOrControlByte)
+
+    // Relative Markdown links terminate in O(segments) and refuse escaping root
+    assert resolve_relative_md_link("docs/guides/bgp/intro.md", "../cidr.md#rfc3021")? == "docs/guides/cidr.md"
+    assert resolve_relative_md_link("vault/sub/notes.md", "./todo.MD")? == "vault/sub/todo.MD"
+    assert (try { resolve_relative_md_link("docs/START_HERE.md", "../../../etc/passwd.md")? }) == .Err(.PathTraversal)
+
+    // Capability-isolated MemFs test: separate `docs/README.md` vs `vault/README.md`, and `docs/` write refusal
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/app/docs")?
+        std.sys.write_text("/app/docs/README.md", "# Public Docs\n")?
+
+        let roots = VaultRoots { docs_base: "/app/docs", vault_base: "/u/vault" }
+        let saved = save_knowledge_doc(roots, "vault/README.md", "# Private Vault\n")?
+        assert saved.root == .Vault
+        assert read_knowledge_doc(roots, "docs/README.md")? == "# Public Docs\n"
+        assert read_knowledge_doc(roots, "vault/README.md")? == "# Private Vault\n"
+
+        // Attempting to overwrite public docs fails closed with DocsReadOnly
+        assert (try { save_knowledge_doc(roots, "docs/README.md", "tampered")? }) == .Err(.DocsReadOnly)
+        assert read_knowledge_doc(roots, "docs/README.md")? == "# Public Docs\n"
+    }
+
+    // Safe GFM Markdown rendering (`unsafe_html: false` omits raw <script>)
+    let md_src = "# BGP Guide\n\n<script>alert(1)</script>\n\n- `AS6939`\n"
+    let html = render_markdown_safe_html(md_src)
+    assert html.contains("BGP Guide")
+    assert html.contains("<code>AS6939</code>")
+    assert !html.contains("<script>")
+    let ansi_out = render_markdown_ansi(md_src, 72)
+    assert ansi_out.contains("BGP Guide")
+}
+
+// ============================================================================
+// 4. Fixed Fixtures: Workspace Navigation, Authority, Settings, and Sessions
+// ============================================================================
+
+test "workspace fixtures: forward history preserved on Back, PTY restart, settings boolean uncheck, and quit cleanup" {
+    let s = HubState.new(10)
+    s = step_hub(move s, .Navigate { route: .SubnetTool })
+    s = step_hub(move s, .Navigate { route: .BgpTool })
+    assert s.nav_turns == 2
+    assert s.current_route() == .BgpTool
+
+    // GoBack does not truncate forward history, and zero-turn actions consume 0 nav_turns
+    s = step_hub(move s, .GoBack)
+    assert s.current_route() == .SubnetTool
+    assert s.can_go_forward()
+    assert s.nav_turns == 2
+
+    s = step_hub(move s, .SpecialistAck)
+    s = step_hub(move s, .ToggleSidebar)
+    assert s.owner == .Owner
+    assert s.specialist_acked
+    assert s.nav_turns == 2
+
+    s = step_hub(move s, .GoForward)
+    assert s.current_route() == .BgpTool
+
+    // Settings boolean unchecks cleanly to false
+    assert s.auto_fit_terminal
+    s = step_hub(move s, .SetAutoFitTerminal { enabled: false })
+    assert !s.auto_fit_terminal
+
+    // KillPty clears pty_session_id so OpenPty immediately restarts with a fresh ID
+    s = step_hub(move s, .OpenPty)
+    assert s.pty_session_id == .Some(1)
+    s = step_hub(move s, .KillPty)
+    assert s.pty_session_id == .None
+    s = step_hub(move s, .OpenPty)
+    assert s.pty_session_id == .Some(2)
+
+    // Quit deterministically closes live PTY and BGP sessions
+    s = step_hub(move s, .ConnectBgp)
+    assert s.bgp_connected
+    s = step_hub(move s, .Quit)
+    assert s.quitted
+    assert s.pty_session_id == .None
+    assert !s.bgp_connected
+}
+
+// ============================================================================
+// 5. Property Tests (`verify.property` over `std.Tape`)
+// ============================================================================
+
+test "property: IPv4 subnet laws, RFC-3021 usable hosts, mask roundtrip, and self-membership" {
+    verify.property(verify.TrialOptions { seed: 20261222, trials: 300, name: "subnet_laws" }) { mut t =>
+        let ip_raw = t.uint_span(0, 0xFFFF_FFFFu64)
+        let cidr = t.uint_span(0, 32)
+        t.show("ip_raw", ip_raw)
+        t.show("cidr", cidr)
+
+        let .Ok(info) = (try { calculate_subnet_raw(ip_raw, cidr)? }) else {
+            return false
+        }
+        let mask_raw = cidr_to_mask_raw(cidr)
+        let wildcard_raw = (mask_raw ^ 0xFFFF_FFFFu64) & 0xFFFF_FFFFu64
+
+        if info.network_raw != (ip_raw & mask_raw) {
+            return false
+        }
+        if info.broadcast_raw != ((info.network_raw | wildcard_raw) & 0xFFFF_FFFFu64) {
+            return false
+        }
+        if info.network_raw > ip_raw || ip_raw > info.broadcast_raw {
+            return false
+        }
+
+        let want_usable: u64 = if cidr == 32 {
+            1
+        } else if cidr == 31 {
+            2
+        } else {
+            (1u64 << (32 - cidr)) - 2
+        }
+        if info.usable_hosts != want_usable {
+            return false
+        }
+
+        let .Ok(reparsed_cidr) = (try { parse_mask_or_cidr(info.subnet_mask)? }) else {
+            return false
+        }
+        if reparsed_cidr != cidr {
+            return false
+        }
+
+        let target = "${info.network_address}/${info.cidr}"
+        let .Ok(chk) = (try { check_subnet_membership(info.ip_address, target)? }) else {
+            return false
+        }
+        chk.is_within_subnet
+            && info.ip_decimal_padded.len() == 35
+            && info.ip_binary.len() == 35
+    }
+}
+
+priv fn draw_fuzz_path(mut t: std.Tape) -> str {
+    let prefix_pick = t.pick(5)
+    let out = if prefix_pick == 1 {
+        "docs/"
+    } else if prefix_pick == 2 {
+        "vault/"
+    } else if prefix_pick == 3 {
+        "/etc/"
+    } else if prefix_pick == 4 {
+        "C:\\"
+    } else {
+        ""
+    }
+    let seg_count = t.uint_span(1, 6)
+    for i in 0..seg_count {
+        if i > 0 {
+            if t.bool() { out.push("/") } else { out.push("\\") }
+        }
+        let kind = t.pick(6)
+        if kind == 1 {
+            out.push("..")
+        } else if kind == 2 {
+            out.push(".")
+        } else if kind == 3 {
+            out.push("notes.md")
+        } else if kind == 4 {
+            out.push("bgp\r\nevil.md")
+        } else if kind == 5 {
+            out.push("payload.exe")
+        } else {
+            out.push("runbook")
+        }
+    }
+    out
+}
+
+priv fn draw_fuzz_bgp_cmd(mut t: std.Tape) -> str {
+    let head_pick = t.pick(6)
+    let cmd = if head_pick == 1 {
+        "show ip bgp "
+    } else if head_pick == 2 {
+        "ping "
+    } else if head_pick == 3 {
+        "show ip bgp summary"
+    } else if head_pick == 4 {
+        "configure terminal"
+    } else if head_pick == 5 {
+        "traceroute "
+    } else {
+        "?"
+    }
+    let tail_pick = t.pick(6)
+    if tail_pick == 1 {
+        cmd.push("1.1.1.0/24")
+    } else if tail_pick == 2 {
+        cmd.push("-c 999 1.1.1.1")
+    } else if tail_pick == 3 {
+        cmd.push("1.1.1.1\r\nenable")
+    } else if tail_pick == 4 {
+        cmd.push("route-server.he.net")
+    } else if tail_pick == 5 {
+        cmd.push("\0hidden")
+    } else {
+        // leave as-is
+    }
+    cmd
+}
+
+test "property: untrusted path and BGP command fuzzer never admits traversal or control bytes" {
+    verify.property(verify.TrialOptions { seed: 9001, trials: 350, name: "security_boundary_fuzz" }) { mut t =>
+        let cand_path = draw_fuzz_path(mut t)
+        t.show("cand_path", cand_path)
+        if (try { resolve_doc_path("/srv/docs", "/srv/vault", cand_path)? }) is .Ok(doc) {
+            if has_control_byte(doc.full_path) {
+                return false
+            }
+            if doc.rel_path.contains("..") || doc.rel_path.starts_with("/") {
+                return false
+            }
+            let in_docs = doc.root is .Docs && doc.full_path.starts_with("/srv/docs/")
+            let in_vault = doc.root is .Vault && doc.full_path.starts_with("/srv/vault/")
+            if !in_docs && !in_vault {
+                return false
+            }
+        }
+
+        let cand_cmd = draw_fuzz_bgp_cmd(mut t)
+        t.show("cand_cmd", cand_cmd)
+        if (try { validate_bgp_command(cand_cmd)? }) is .Ok(clean_cmd) {
+            if has_control_byte(clean_cmd) {
+                return false
+            }
+            if clean_cmd.contains(" -") {
+                return false
+            }
+        }
+        true
+    }
+}
+
+// ============================================================================
+// 6. Bounded Model Checking (`verify.Model`) + Production SUT Conformance + Mutants
+// ============================================================================
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum MiniRoute {
+    Home
+    Subnet
+    PublicDoc
+    VaultDoc
+}
+
+priv fn to_hub_route(r: MiniRoute) -> HubRoute {
+    match r {
+        .Home => .Home,
+        .Subnet => .SubnetTool,
+        .PublicDoc => .Doc { root: .Docs, slot: 1 },
+        .VaultDoc => .Doc { root: .Vault, slot: 1 },
+    }
+}
+
+priv fn from_hub_route(r: HubRoute) -> MiniRoute {
+    match r {
+        .Home => .Home,
+        .SubnetTool => .Subnet,
+        .Doc { root: .Docs, .. } => .PublicDoc,
+        .Doc { root: .Vault, .. } => .VaultDoc,
+        .BgpTool | .Settings => .Home,
+    }
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum HubMutant {
+    None
+    OwnershipLostOnSpecialistAck
+    SpecialistAckGrantsWriteAuthority
+    ZeroTurnBridgeConsumesTurn
+    BackErasesForwardHistory
+    QuitLeaksLiveSession
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum ModelAct {
+    NavSubnet
+    NavPublicDoc
+    NavVaultDoc
+    Back
+    Forward
+    SpecialistAck
+    ActAsSpecialist
+    ActAsOwner
+    TogglePanelZeroTurn
+    SaveDoc
+    OpenPty
+    KillPty
+    ConnectBgp
+    Quit
+    IdleAfterQuit
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv struct ModelState {
+    priv owner_is_primary: bool
+    priv actor_is_owner: bool
+    priv specialist_acked: bool
+    priv h0: MiniRoute
+    priv h1: MiniRoute
+    priv h2: MiniRoute
+    priv hist_len: u8
+    priv cursor: u8
+    priv nav_turns: u8
+    priv expected_nav_turns: u8
+    priv panel_open: bool
+    priv pty_open: bool
+    priv bgp_open: bool
+    priv docs_writes: u8
+    priv vault_writes: u8
+    priv specialist_writes: u8
+    priv back_preserved_forward: bool
+    priv quitted: bool
+}
+
+@derive(Copy)
+priv struct HubProtocolModel {
+    priv mutant: HubMutant
+}
+
+priv fn model_route_at(s: ModelState, idx: u8) -> MiniRoute {
+    if idx == 0 {
+        s.h0
+    } else if idx == 1 {
+        s.h1
+    } else {
+        s.h2
+    }
+}
+
+priv fn model_set_route(mut s: ModelState, idx: u8, r: MiniRoute) {
+    if idx == 0 {
+        s.h0 = r
+    } else if idx == 1 {
+        s.h1 = r
+    } else {
+        s.h2 = r
+    }
+}
+
+priv fn model_init_state() -> ModelState {
+    ModelState {
+        owner_is_primary: true,
+        actor_is_owner: true,
+        specialist_acked: false,
+        h0: .Home,
+        h1: .Home,
+        h2: .Home,
+        hist_len: 1,
+        cursor: 0,
+        nav_turns: 0,
+        expected_nav_turns: 0,
+        panel_open: false,
+        pty_open: false,
+        bgp_open: false,
+        docs_writes: 0,
+        vault_writes: 0,
+        specialist_writes: 0,
+        back_preserved_forward: true,
+        quitted: false,
+    }
+}
+
+priv fn model_nav(s: ModelState, target: MiniRoute) -> Option<ModelState> {
+    if s.quitted || s.expected_nav_turns >= 2 {
+        return .None
+    }
+    let cur = model_route_at(s, s.cursor)
+    if cur == target {
+        return .None
+    }
+    let n = s
+    let new_idx = n.cursor + 1
+    if new_idx >= 3 {
+        return .None
+    }
+    model_set_route(mut n, new_idx, target)
+    // Clear truncated slot above new_idx so unused slots have a canonical value
+    if new_idx == 1 {
+        n.h2 = .Home
+    }
+    n.cursor = new_idx
+    n.hist_len = new_idx + 1
+    n.nav_turns += 1
+    n.expected_nav_turns += 1
+    .Some(n)
+}
+
+priv fn model_step(m: HubProtocolModel, s: ModelState, a: ModelAct) -> Option<ModelState> {
+    if s.quitted {
+        return match a {
+            .IdleAfterQuit => .Some(s),
+            _ => .None,
+        }
+    }
+    let n = s
+    match a {
+        .NavSubnet => return model_nav(s, .Subnet),
+        .NavPublicDoc => return model_nav(s, .PublicDoc),
+        .NavVaultDoc => return model_nav(s, .VaultDoc),
+        .Back => {
+            if s.cursor == 0 {
+                return .None
+            }
+            n.cursor -= 1
+            if m.mutant is .BackErasesForwardHistory {
+                n.hist_len = n.cursor + 1
+                if n.hist_len <= 1 { n.h1 = .Home }
+                if n.hist_len <= 2 { n.h2 = .Home }
+                n.back_preserved_forward = false
+            }
+        }
+        .Forward => {
+            if (s.cursor + 1) >= s.hist_len {
+                return .None
+            }
+            n.cursor += 1
+        }
+        .SpecialistAck => {
+            if s.specialist_acked {
+                return .None
+            }
+            n.specialist_acked = true
+            if m.mutant is .OwnershipLostOnSpecialistAck {
+                n.owner_is_primary = false
+            }
+            if m.mutant is .ZeroTurnBridgeConsumesTurn {
+                n.nav_turns += 1
+            }
+        }
+        .ActAsSpecialist => {
+            if !s.actor_is_owner {
+                return .None
+            }
+            n.actor_is_owner = false
+        }
+        .ActAsOwner => {
+            if s.actor_is_owner {
+                return .None
+            }
+            n.actor_is_owner = true
+        }
+        .TogglePanelZeroTurn => {
+            if s.panel_open {
+                return .None
+            }
+            n.panel_open = true
+        }
+        .SaveDoc => {
+            if s.vault_writes >= 1 || s.docs_writes >= 1 || s.specialist_writes >= 1 {
+                return .None
+            }
+            let cur = model_route_at(s, s.cursor)
+            let can_write = if m.mutant is .SpecialistAckGrantsWriteAuthority {
+                s.actor_is_owner || s.specialist_acked
+            } else {
+                s.actor_is_owner
+            }
+            if !can_write {
+                return .None
+            }
+            if cur is .VaultDoc {
+                n.vault_writes += 1
+                if !s.actor_is_owner {
+                    n.specialist_writes += 1
+                }
+            } else {
+                return .None
+            }
+        }
+        .OpenPty => {
+            if s.pty_open {
+                return .None
+            }
+            n.pty_open = true
+            n.panel_open = true
+        }
+        .KillPty => {
+            if !s.pty_open {
+                return .None
+            }
+            n.pty_open = false
+        }
+        .ConnectBgp => {
+            if s.bgp_open {
+                return .None
+            }
+            n.bgp_open = true
+        }
+        .Quit => {
+            n.quitted = true
+            if !(m.mutant is .QuitLeaksLiveSession) {
+                n.pty_open = false
+                n.bgp_open = false
+            }
+        }
+        .IdleAfterQuit => return .None,
+    }
+    .Some(n)
+}
+
+impl verify.Named<ModelAct> for HubProtocolModel {
+    fn action_name(_m: Self, a: ModelAct) -> str {
+        match a {
+            .NavSubnet => "nav_subnet",
+            .NavPublicDoc => "nav_public_doc",
+            .NavVaultDoc => "nav_vault_doc",
+            .Back => "back",
+            .Forward => "forward",
+            .SpecialistAck => "specialist_ack",
+            .ActAsSpecialist => "act_as_specialist",
+            .ActAsOwner => "act_as_owner",
+            .TogglePanelZeroTurn => "toggle_panel_zero_turn",
+            .SaveDoc => "save_doc",
+            .OpenPty => "open_pty",
+            .KillPty => "kill_pty",
+            .ConnectBgp => "connect_bgp",
+            .Quit => "quit",
+            .IdleAfterQuit => "idle_after_quit",
+        }
+    }
+}
+
+impl verify.Model<ModelState, ModelAct> for HubProtocolModel {
+    fn init(_m: Self, mut out: Vec<ModelState>) {
+        out.push(model_init_state())
+    }
+    fn actions(m: Self, s: ModelState, mut out: Vec<ModelAct>) {
+        let all: [ModelAct; 15] = [
+            .NavSubnet, .NavPublicDoc, .NavVaultDoc, .Back, .Forward,
+            .SpecialistAck, .ActAsSpecialist, .ActAsOwner, .TogglePanelZeroTurn,
+            .SaveDoc, .OpenPty, .KillPty, .ConnectBgp, .Quit, .IdleAfterQuit,
+        ]
+        for i in 0..15u64 {
+            let act = all[i]
+            if model_step(m, s, act) is .Some(_) {
+                out.push(act)
+            }
+        }
+    }
+    fn step(m: Self, s: ModelState, a: ModelAct) -> Option<ModelState> {
+        model_step(m, s, a)
+    }
+    fn check(_m: Self, s: ModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.owner_is_primary {
+            broken.push(verify.FailureId.invariant("ownership", verify.FailureKind.Custom("owner-lost")))
+        }
+        if s.specialist_writes > 0 || s.docs_writes > 0 {
+            broken.push(verify.FailureId.invariant("authority", verify.FailureKind.Custom("unauthorized-write")))
+        }
+        if s.nav_turns != s.expected_nav_turns {
+            broken.push(verify.FailureId.invariant("turn_budget", verify.FailureKind.Custom("zero-turn-consumed-turn")))
+        }
+        if !s.back_preserved_forward || s.cursor >= s.hist_len {
+            broken.push(verify.FailureId.invariant("history", verify.FailureKind.Custom("forward-history-erased")))
+        }
+        if s.quitted && (s.pty_open || s.bgp_open) {
+            broken.push(verify.FailureId.invariant("lifecycle", verify.FailureKind.Custom("zombie-session-on-quit")))
+        }
+    }
+}
+
+priv struct ProductionHubSut {
+    priv real: HubState
+}
+
+priv fn project_hub_to_model(h: HubState) -> ModelState {
+    let len = h.history.len()
+    let h0: MiniRoute = if len > 0 { from_hub_route(h.history[0]) } else { .Home }
+    let h1: MiniRoute = if len > 1 { from_hub_route(h.history[1]) } else { .Home }
+    let h2: MiniRoute = if len > 2 { from_hub_route(h.history[2]) } else { .Home }
+    ModelState {
+        owner_is_primary: h.owner is .Owner,
+        actor_is_owner: h.active_actor is .Owner,
+        specialist_acked: h.specialist_acked,
+        h0,
+        h1,
+        h2,
+        hist_len: len.to_u8(),
+        cursor: h.cursor.to_u8(),
+        nav_turns: h.nav_turns.to_u8(),
+        expected_nav_turns: h.nav_turns.to_u8(),
+        panel_open: h.terminal_panel_open,
+        pty_open: h.pty_session_id.is_some(),
+        bgp_open: h.bgp_connected,
+        docs_writes: h.docs_writes.to_u8(),
+        vault_writes: h.vault_writes.to_u8(),
+        specialist_writes: 0,
+        back_preserved_forward: true,
+        quitted: h.quitted,
+    }
+}
+
+impl verify.Sut<ModelState, ModelAct> for ProductionHubSut {
+    fn reset(mut sut: Self) {
+        sut.real = HubState.new(3)
+    }
+    fn apply(mut sut: Self, a: ModelAct) fails { verify.Refused } {
+        if sut.real.quitted {
+            match a {
+                .IdleAfterQuit => return,
+                _ => fail verify.Refused {},
+            }
+        }
+        match a {
+            .NavSubnet => {
+                if sut.real.nav_turns >= 2 || sut.real.current_route() == .SubnetTool || (sut.real.cursor + 1) >= 3 {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .Navigate { route: to_hub_route(.Subnet) })
+            }
+            .NavPublicDoc => {
+                let target = to_hub_route(.PublicDoc)
+                if sut.real.nav_turns >= 2 || sut.real.current_route() == target || (sut.real.cursor + 1) >= 3 {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .Navigate { route: target })
+            }
+            .NavVaultDoc => {
+                let target = to_hub_route(.VaultDoc)
+                if sut.real.nav_turns >= 2 || sut.real.current_route() == target || (sut.real.cursor + 1) >= 3 {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .Navigate { route: target })
+            }
+            .Back => {
+                if !sut.real.can_go_back() {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .GoBack)
+            }
+            .Forward => {
+                if !sut.real.can_go_forward() {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .GoForward)
+            }
+            .SpecialistAck => {
+                if sut.real.specialist_acked {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .SpecialistAck)
+            }
+            .ActAsSpecialist => {
+                if !(sut.real.active_actor is .Owner) {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .SwitchActor { actor: .SpecialistObserver })
+            }
+            .ActAsOwner => {
+                if sut.real.active_actor is .Owner {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .SwitchActor { actor: .Owner })
+            }
+            .TogglePanelZeroTurn => {
+                if sut.real.terminal_panel_open {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .ToggleTerminalPanel)
+            }
+            .SaveDoc => {
+                if sut.real.vault_writes >= 1 || !(sut.real.active_actor is .Owner) {
+                    fail verify.Refused {}
+                }
+                if !(sut.real.current_route() is .Doc { root: .Vault, .. }) {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .SaveActiveDoc)
+            }
+            .OpenPty => {
+                if sut.real.pty_session_id.is_some() {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .OpenPty)
+            }
+            .KillPty => {
+                if sut.real.pty_session_id.is_none() {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .KillPty)
+            }
+            .ConnectBgp => {
+                if sut.real.bgp_connected {
+                    fail verify.Refused {}
+                }
+                sut.real = step_hub(move sut.real.clone(), .ConnectBgp)
+            }
+            .Quit => {
+                sut.real = step_hub(move sut.real.clone(), .Quit)
+            }
+            .IdleAfterQuit => fail verify.Refused {},
+        }
+    }
+    fn observe(sut: Self) -> ModelState {
+        project_hub_to_model(sut.real)
+    }
+}
+
+priv fn explore_hub_mutant(mutant: HubMutant) -> verify.Proof<ModelAct> {
+    let sp = verify.spec<HubProtocolModel, ModelState, ModelAct>(HubProtocolModel { mutant })
+    sp.try_explore(verify.ExploreOptions { name: "net_hub_protocol", deadlock: true }).verdict
+}
+
+test "bounded model checker exhaustively proves ownership, specialist authority, zero-turn overlays, history, and SUT conformance" {
+    let sp = verify.spec<HubProtocolModel, ModelState, ModelAct>(HubProtocolModel { mutant: .None })
+    let explored = sp.try_explore(verify.ExploreOptions { name: "net_hub_protocol", deadlock: true })
+    if explored.verdict is .Proved { stats: .Graph { states, edges, .. } } {
+        assert states > 100
+        assert edges > 400
+    } else {
+        assert false
+    }
+
+    let sut = ProductionHubSut { real: HubState.new(3) }
+    sp.conform(explored.space, mut sut, verify.ConformOptions { name: "net_hub_sut_conform" })
+}
+
+test "bounded model checker catches all 5 protocol and state-machine mutants" {
+    let checks: Vec<verify.BreakVerdict> = [
+        verify.breaks(
+            "ownership_lost_on_specialist_ack",
+            explore_hub_mutant(.OwnershipLostOnSpecialistAck),
+            verify.BreakOptions { op: .Some("ownership"), kind: .Some(verify.FailureKind.Custom("owner-lost")) },
+        ),
+        verify.breaks(
+            "specialist_ack_grants_write_authority",
+            explore_hub_mutant(.SpecialistAckGrantsWriteAuthority),
+            verify.BreakOptions { op: .Some("authority"), kind: .Some(verify.FailureKind.Custom("unauthorized-write")) },
+        ),
+        verify.breaks(
+            "zero_turn_bridge_consumes_turn",
+            explore_hub_mutant(.ZeroTurnBridgeConsumesTurn),
+            verify.BreakOptions { op: .Some("turn_budget"), kind: .Some(verify.FailureKind.Custom("zero-turn-consumed-turn")) },
+        ),
+        verify.breaks(
+            "back_erases_forward_history",
+            explore_hub_mutant(.BackErasesForwardHistory),
+            verify.BreakOptions { op: .Some("history"), kind: .Some(verify.FailureKind.Custom("forward-history-erased")) },
+        ),
+        verify.breaks(
+            "quit_leaks_live_session",
+            explore_hub_mutant(.QuitLeaksLiveSession),
+            verify.BreakOptions { op: .Some("lifecycle"), kind: .Some(verify.FailureKind.Custom("zombie-session-on-quit")) },
+        ),
+    ]
+    assert verify.all_break(checks) == .Ok(5)
+}

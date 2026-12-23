@@ -1,0 +1,206 @@
+namespace net_hub
+
+pub const DEFAULT_HISTORY_CAP: u64 = 50
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum Theme {
+    Dark
+    Light
+    HighContrast
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum OperatorRole {
+    Owner
+    SpecialistObserver
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum HubRoute {
+    Home
+    SubnetTool
+    BgpTool
+    Doc { pub root: DocRoot, pub slot: u8 }
+    Settings
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum HubAction {
+    Navigate { pub route: HubRoute }
+    GoBack
+    GoForward
+    SpecialistAck
+    SwitchActor { pub actor: OperatorRole }
+    ToggleSidebar
+    ToggleTerminalPanel
+    SetAutoFitTerminal { pub enabled: bool }
+    SetTheme { pub theme: Theme }
+    SaveActiveDoc
+    OpenPty
+    KillPty
+    ConnectBgp
+    DisconnectBgp
+    Quit
+}
+
+@derive(Eq, Ord, Hash, Show)
+pub struct HubState {
+    pub owner: OperatorRole
+    pub active_actor: OperatorRole
+    pub specialist_acked: bool
+    pub history: Vec<HubRoute>
+    pub cursor: u64
+    pub nav_turns: u64
+    pub history_cap: u64
+    pub sidebar_open: bool
+    pub terminal_panel_open: bool
+    pub auto_fit_terminal: bool
+    pub theme: Theme
+    pub pty_session_id: Option<u64>
+    pub next_pty_seq: u64
+    pub bgp_connected: bool
+    pub docs_writes: u64
+    pub vault_writes: u64
+    pub unauthorized_write_attempts: u64
+    pub quitted: bool
+}
+
+pub fn HubState.new(history_cap: u64) -> HubState {
+    let cap = if history_cap < 2 { 2 } else { history_cap }
+    HubState {
+        owner: .Owner,
+        active_actor: .Owner,
+        specialist_acked: false,
+        history: [.Home],
+        cursor: 0,
+        nav_turns: 0,
+        history_cap: cap,
+        sidebar_open: true,
+        terminal_panel_open: false,
+        auto_fit_terminal: true,
+        theme: .Dark,
+        pty_session_id: .None,
+        next_pty_seq: 1,
+        bgp_connected: false,
+        docs_writes: 0,
+        vault_writes: 0,
+        unauthorized_write_attempts: 0,
+        quitted: false,
+    }
+}
+
+pub fn HubState.current_route(s: HubState) -> HubRoute {
+    s.history[s.cursor]
+}
+
+pub fn HubState.can_go_back(s: HubState) -> bool {
+    !s.quitted && s.cursor > 0
+}
+
+pub fn HubState.can_go_forward(s: HubState) -> bool {
+    !s.quitted && (s.cursor + 1) < s.history.len()
+}
+
+pub fn step_hub(move s: HubState, act: HubAction) -> HubState {
+    if s.quitted {
+        return s
+    }
+    let next = s
+    match act {
+        .Navigate(route) => {
+            let cur = next.history[next.cursor]
+            if cur == route {
+                return next
+            }
+            // Truncate forward entries ONLY on an explicit new navigation
+            let trimmed: Vec<HubRoute> = []
+            for i in 0..=next.cursor {
+                trimmed.push(next.history[i])
+            }
+            trimmed.push(route)
+            if trimmed.len() > next.history_cap {
+                let drop_from = trimmed.len() - next.history_cap
+                let capped: Vec<HubRoute> = []
+                for i in drop_from..trimmed.len() {
+                    capped.push(trimmed[i])
+                }
+                next.history = capped
+            } else {
+                next.history = trimmed
+            }
+            next.cursor = next.history.len() - 1
+            next.nav_turns += 1
+        }
+        .GoBack => {
+            // Preserves forward history entries during backward traversal
+            if next.cursor > 0 {
+                next.cursor -= 1
+            }
+        }
+        .GoForward => {
+            if (next.cursor + 1) < next.history.len() {
+                next.cursor += 1
+            }
+        }
+        .SpecialistAck => {
+            // Specialist acknowledgment never transfers ownership, never grants write authority,
+            // and is a zero-turn bridge/panel signal (nav_turns unchanged).
+            next.specialist_acked = true
+        }
+        .SwitchActor(actor) => {
+            // Active actor can inspect as Owner or SpecialistObserver, while `owner` stays `.Owner`.
+            next.active_actor = actor
+        }
+        .ToggleSidebar => {
+            // Zero-turn UI overlay action
+            next.sidebar_open = !next.sidebar_open
+        }
+        .ToggleTerminalPanel => {
+            // Zero-turn UI overlay action
+            next.terminal_panel_open = !next.terminal_panel_open
+        }
+        .SetAutoFitTerminal(enabled) => {
+            // Explicit boolean assignment so false values are never coerced to true
+            next.auto_fit_terminal = enabled
+        }
+        .SetTheme(theme) => {
+            next.theme = theme
+        }
+        .SaveActiveDoc => {
+            let route = next.history[next.cursor]
+            if !(next.active_actor is .Owner) {
+                next.unauthorized_write_attempts += 1
+            } else if route is .Doc { root: .Vault, .. } {
+                next.vault_writes += 1
+            } else {
+                // Public Docs (`.Docs`) and non-doc views are immutable
+                next.unauthorized_write_attempts += 1
+            }
+        }
+        .OpenPty => {
+            if next.pty_session_id is .None {
+                let sid = next.next_pty_seq
+                next.next_pty_seq += 1
+                next.pty_session_id = .Some(sid)
+                next.terminal_panel_open = true
+            }
+        }
+        .KillPty => {
+            // Clears `pty_session_id` cleanly so restart immediately succeeds
+            next.pty_session_id = .None
+        }
+        .ConnectBgp => {
+            next.bgp_connected = true
+        }
+        .DisconnectBgp => {
+            next.bgp_connected = false
+        }
+        .Quit => {
+            // Deterministically reaps all live child PTY and BGP sessions on exit
+            next.pty_session_id = .None
+            next.bgp_connected = false
+            next.quitted = true
+        }
+    }
+    next
+}

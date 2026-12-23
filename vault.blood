@@ -1,0 +1,258 @@
+namespace net_hub
+
+pub const MAX_VAULT_DEPTH: u64 = 10
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum DocRoot {
+    Docs
+    Vault
+}
+
+@derive(Eq, Show)
+pub struct ContainedDoc {
+    pub root: DocRoot
+    pub scoped_path: str
+    pub rel_path: str
+    pub full_path: str
+}
+
+@derive(Eq, Show)
+pub enum VaultError {
+    EmptyPath
+    NullOrControlByte
+    MissingRootPrefix
+    AbsoluteOrDrivePath
+    PathTraversal
+    DepthExceeded
+    NotMarkdown
+    DocsReadOnly
+    Io { pub detail: str }
+}
+
+priv fn has_disallowed_path_byte(s: str) -> bool {
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b < 32 || b == 127 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn normalize_slashes(s: str) -> str {
+    s.replace("\\", "/")
+}
+
+priv fn has_drive_prefix(s: str) -> bool {
+    if s.len() < 2 {
+        return false
+    }
+    let b0: u8 = s.byte(0)
+    let is_alpha = (b0 >= 'a' && b0 <= 'z') || (b0 >= 'A' && b0 <= 'Z')
+    is_alpha && s.byte(1) == ':'
+}
+
+priv fn ends_with_md_ci(name: str) -> bool {
+    let n = name.len()
+    if n < 4 {
+        return false
+    }
+    let dot: u8 = name.byte(n - 3)
+    let m: u8 = name.byte(n - 2)
+    let d: u8 = name.byte(n - 1)
+    dot == '.' && (m == 'm' || m == 'M') && (d == 'd' || d == 'D')
+}
+
+priv fn strip_trailing_slash(base: str) -> str {
+    let norm = normalize_slashes(base.trim())
+    if norm.len() > 1 && norm.ends_with("/") {
+        "${norm[..(norm.len() - 1)]}"
+    } else {
+        norm
+    }
+}
+
+/// Validates and resolves a scoped path (`docs/...` or `vault/...`) strictly inside its root.
+/// Requires explicit root prefix so `docs/README.md` and `vault/README.md` never collide.
+pub fn resolve_doc_path(docs_base: str, vault_base: str, scoped_input: str) -> ContainedDoc fails { VaultError } {
+    if has_disallowed_path_byte(docs_base) || has_disallowed_path_byte(vault_base) || has_disallowed_path_byte(scoped_input) {
+        fail VaultError.NullOrControlByte
+    }
+    let clean_docs = strip_trailing_slash(docs_base)
+    let clean_vault = strip_trailing_slash(vault_base)
+    if clean_docs.is_empty() || clean_vault.is_empty() {
+        fail VaultError.EmptyPath
+    }
+
+    let norm = normalize_slashes(scoped_input.trim())
+    if norm.is_empty() {
+        fail VaultError.EmptyPath
+    }
+    if norm.starts_with("/") || has_drive_prefix(norm) {
+        fail VaultError.AbsoluteOrDrivePath
+    }
+
+    let root = DocRoot.Docs
+    let rel_raw = ""
+    let root_tag = ""
+    let base_dir = ""
+    if norm.starts_with("docs/") {
+        root = .Docs
+        rel_raw = "${norm[5..]}"
+        root_tag = "docs"
+        base_dir = clean_docs
+    } else if norm.starts_with("vault/") {
+        root = .Vault
+        rel_raw = "${norm[6..]}"
+        root_tag = "vault"
+        base_dir = clean_vault
+    } else {
+        fail VaultError.MissingRootPrefix
+    }
+
+    if rel_raw.is_empty() || rel_raw.starts_with("/") || has_drive_prefix(rel_raw) {
+        fail VaultError.AbsoluteOrDrivePath
+    }
+
+    let raw_parts = rel_raw.split("/")
+    let clean_segs: Vec<str> = []
+    for seg in raw_parts {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            fail VaultError.PathTraversal
+        }
+        if has_drive_prefix(seg) {
+            fail VaultError.AbsoluteOrDrivePath
+        }
+        clean_segs.push(seg.clone())
+    }
+
+    if clean_segs.is_empty() {
+        fail VaultError.EmptyPath
+    }
+    if clean_segs.len() > MAX_VAULT_DEPTH {
+        fail VaultError.DepthExceeded
+    }
+    let leaf = clean_segs[clean_segs.len() - 1]
+    if !ends_with_md_ci(leaf) {
+        fail VaultError.NotMarkdown
+    }
+
+    let rel_path = std.text.join(clean_segs, "/")
+    let scoped_path = "$root_tag/$rel_path"
+    let full_path = "$base_dir/$rel_path"
+    ContainedDoc {
+        root,
+        scoped_path,
+        rel_path,
+        full_path,
+    }
+}
+
+/// Bounded O(segments) relative link resolver that terminates on any `../` chain
+/// and rejects links escaping above `docs/` or `vault/` without unbounded loops.
+pub fn resolve_relative_md_link(from_scoped: str, href: str) -> str fails { VaultError } {
+    if has_disallowed_path_byte(from_scoped) || has_disallowed_path_byte(href) {
+        fail VaultError.NullOrControlByte
+    }
+    let current = resolve_doc_path("/docs", "/vault", from_scoped)?
+    let norm_href = normalize_slashes(href.trim())
+    if norm_href.is_empty() {
+        fail VaultError.EmptyPath
+    }
+    let cut_href = if norm_href.contains("#") {
+        let idx = norm_href.find("#") ?? norm_href.len()
+        "${norm_href[..idx]}"
+    } else {
+        norm_href
+    }
+    if cut_href.is_empty() {
+        return current.scoped_path
+    }
+    if cut_href.starts_with("/") || has_drive_prefix(cut_href) || cut_href.contains("://") {
+        fail VaultError.AbsoluteOrDrivePath
+    }
+
+    let stack = current.rel_path.split("/")
+    // Drop current filename to get parent directory segments inside root
+    let _ = stack.pop() ?? ""
+
+    let steps = cut_href.split("/")
+    for seg in steps {
+        if seg.is_empty() || seg == "." {
+            // single-pass skip
+        } else if seg == ".." {
+            if stack.is_empty() {
+                fail VaultError.PathTraversal
+            }
+            let _ = stack.pop() ?? ""
+        } else {
+            if has_drive_prefix(seg) {
+                fail VaultError.AbsoluteOrDrivePath
+            }
+            stack.push(seg.clone())
+        }
+    }
+
+    if stack.is_empty() {
+        fail VaultError.EmptyPath
+    }
+    if stack.len() > MAX_VAULT_DEPTH {
+        fail VaultError.DepthExceeded
+    }
+    let leaf = stack[stack.len() - 1]
+    if !ends_with_md_ci(leaf) {
+        fail VaultError.NotMarkdown
+    }
+    let prefix = match current.root {
+        .Docs => "docs",
+        .Vault => "vault",
+    }
+    let joined = std.text.join(stack, "/")
+    "$prefix/$joined"
+}
+
+pub fn render_markdown_safe_html(src: str) -> str {
+    md.to_html_with(src, md.Options { flavor: .Gfm, unsafe_html: false, heading_ids: true })
+}
+
+pub fn render_markdown_ansi(src: str, width: u64) -> str {
+    md.to_ansi(src, width)
+}
+
+@derive(Eq, Show)
+pub struct VaultRoots {
+    pub docs_base: str
+    pub vault_base: str
+}
+
+/// Capability-gated file read (`std.sys.Fs`); runs against `MemFs` in tests without disk touches.
+pub fn read_knowledge_doc(roots: VaultRoots, scoped_input: str) -> str needs { std.sys.Fs } fails { VaultError } {
+    let target = resolve_doc_path(roots.docs_base, roots.vault_base, scoped_input)?
+    try {
+        std.sys.Fs.read_text(target.full_path)?
+    } catch {
+        std.sys.IoError { .. } => fail VaultError.Io { detail: "read failed: ${target.scoped_path}" }
+        std.Malformed { .. } => fail VaultError.Io { detail: "invalid UTF-8: ${target.scoped_path}" }
+    }
+}
+
+/// Capability-gated file save (`std.sys.Fs`); enforces `docs/` read-only immutability.
+pub fn save_knowledge_doc(roots: VaultRoots, scoped_input: str, content: str) -> ContainedDoc needs { std.sys.Fs } fails { VaultError } {
+    let target = resolve_doc_path(roots.docs_base, roots.vault_base, scoped_input)?
+    if target.root is .Docs {
+        fail VaultError.DocsReadOnly
+    }
+    if (try { std.path.parent(target.full_path)? }) is .Ok(parent_dir) {
+        try {
+            std.sys.Fs.make_dir_all(parent_dir)?
+        } catch {
+            std.sys.IoError { .. } => fail VaultError.Io { detail: "mkdir failed: $parent_dir" }
+        }
+    }
+    try {
+        std.sys.write_text(target.full_path, content)?
+    } catch {
+        std.sys.IoError { .. } => fail VaultError.Io { detail: "write failed: ${target.scoped_path}" }
+    }
+    target
+}

@@ -1,0 +1,364 @@
+namespace net_hub
+
+@derive(Eq, Show)
+pub enum SubnetError {
+    EmptyInput
+    InvalidIpv4 { pub input: str }
+    InvalidMask { pub input: str }
+}
+
+@derive(Eq, Show)
+pub struct SubnetInfo {
+    pub ip_raw: u64
+    pub ip_address: str
+    pub cidr: u64
+    pub subnet_mask: str
+    pub wildcard_mask: str
+    pub network_raw: u64
+    pub network_address: str
+    pub broadcast_raw: u64
+    pub broadcast_address: str
+    pub first_host: str
+    pub last_host: str
+    pub total_hosts: u64
+    pub usable_hosts: u64
+    pub ip_class: str
+    pub ip_decimal_padded: str
+    pub ip_binary: str
+    pub network_decimal_padded: str
+    pub network_binary: str
+    pub subnet_mask_decimal_padded: str
+    pub subnet_mask_binary: str
+}
+
+@derive(Eq, Show)
+pub struct SubnetCheck {
+    pub is_within_subnet: bool
+    pub ip_address: str
+    pub target_network_input: str
+    pub target_cidr: u64
+    pub target_network_address: str
+    pub target_broadcast_address: str
+    pub target_subnet_mask: str
+}
+
+priv fn parse_octet_strict(part: str) -> Option<u64> {
+    let n = part.len()
+    if n == 0 || n > 3 {
+        return .None
+    }
+    if n > 1 && part.byte(0) == '0' {
+        return .None
+    }
+    let acc: u64 = 0
+    for i in 0..n {
+        let b: u8 = part.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        let d: u8 = b - '0'
+        acc = acc * 10 + d.to_u64()
+    }
+    if acc > 255 {
+        return .None
+    }
+    .Some(acc)
+}
+
+pub fn parse_ipv4(input: str) -> u64 fails { SubnetError } {
+    let trimmed = input.trim()
+    if trimmed.is_empty() {
+        fail SubnetError.EmptyInput
+    }
+    let parts = trimmed.split(".")
+    if parts.len() != 4 {
+        fail SubnetError.InvalidIpv4 { input: trimmed }
+    }
+    let acc: u64 = 0
+    for i in 0..4u64 {
+        let .Some(oct) = parse_octet_strict(parts[i]) else {
+            fail SubnetError.InvalidIpv4 { input: trimmed }
+        }
+        acc = (acc << 8) | oct
+    }
+    acc
+}
+
+pub fn format_ipv4(addr: u64) -> str {
+    let o0 = (addr >> 24) & 0xFF
+    let o1 = (addr >> 16) & 0xFF
+    let o2 = (addr >> 8) & 0xFF
+    let o3 = addr & 0xFF
+    "$o0.$o1.$o2.$o3"
+}
+
+priv fn pad3_octet(oct: u64) -> str {
+    if oct < 10 {
+        "     $oct"
+    } else if oct < 100 {
+        "    $oct"
+    } else {
+        "   $oct"
+    }
+}
+
+/// Formats 4 octets padded to 8-char binary column widths so Decimal aligns under Binary.
+pub fn format_ipv4_padded_columns(addr: u64) -> str {
+    let out = ""
+    for i in 0..4u64 {
+        let shift = (3 - i) * 8
+        let oct = (addr >> shift) & 0xFF
+        if i > 0 {
+            out.push(".")
+        }
+        let cell = pad3_octet(oct)
+        out.push("  ")
+        out.push(cell)
+    }
+    out
+}
+
+priv fn byte_to_bits(oct: u64) -> str {
+    let out = ""
+    for bit in 0..8u64 {
+        let shift = 7 - bit
+        if ((oct >> shift) & 1) == 1 {
+            out.push("1")
+        } else {
+            out.push("0")
+        }
+    }
+    out
+}
+
+pub fn format_ipv4_binary(addr: u64) -> str {
+    let b0 = byte_to_bits((addr >> 24) & 0xFF)
+    let b1 = byte_to_bits((addr >> 16) & 0xFF)
+    let b2 = byte_to_bits((addr >> 8) & 0xFF)
+    let b3 = byte_to_bits(addr & 0xFF)
+    "$b0.$b1.$b2.$b3"
+}
+
+pub fn cidr_to_mask_raw(cidr: u64) -> u64 {
+    if cidr == 0 {
+        0
+    } else if cidr >= 32 {
+        0xFFFF_FFFFu64
+    } else {
+        let host_bits = 32 - cidr
+        (0xFFFF_FFFFu64 << host_bits) & 0xFFFF_FFFFu64
+    }
+}
+
+priv fn parse_cidr_digits(raw: str) -> Option<u64> {
+    let n = raw.len()
+    if n == 0 || n > 2 {
+        return .None
+    }
+    if n > 1 && raw.byte(0) == '0' {
+        return .None
+    }
+    let acc: u64 = 0
+    for i in 0..n {
+        let b: u8 = raw.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        let d: u8 = b - '0'
+        acc = acc * 10 + d.to_u64()
+    }
+    if acc > 32 {
+        return .None
+    }
+    .Some(acc)
+}
+
+/// Accepts `/24`, `24`, or contiguous dotted-decimal mask `255.255.255.0`.
+/// Rejects non-contiguous masks such as `255.0.255.0`.
+pub fn parse_mask_or_cidr(input: str) -> u64 fails { SubnetError } {
+    let trimmed = input.trim()
+    if trimmed.is_empty() {
+        fail SubnetError.EmptyInput
+    }
+    if trimmed.starts_with("/") {
+        let rest = "${trimmed[1..]}"
+        let .Some(c) = parse_cidr_digits(rest) else {
+            fail SubnetError.InvalidMask { input: trimmed }
+        }
+        return c
+    }
+    if !trimmed.contains(".") {
+        let .Some(c) = parse_cidr_digits(trimmed) else {
+            fail SubnetError.InvalidMask { input: trimmed }
+        }
+        return c
+    }
+    let mask_raw = try {
+        parse_ipv4(trimmed)?
+    } catch {
+        SubnetError.EmptyInput => fail SubnetError.InvalidMask { input: trimmed }
+        SubnetError.InvalidIpv4 { .. } => fail SubnetError.InvalidMask { input: trimmed }
+        SubnetError.InvalidMask { .. } => fail SubnetError.InvalidMask { input: trimmed }
+    }
+    for c in 0..=32u64 {
+        if cidr_to_mask_raw(c) == mask_raw {
+            return c
+        }
+    }
+    fail SubnetError.InvalidMask { input: trimmed }
+}
+
+pub fn classify_ipv4(first_octet: u64) -> str {
+    if first_octet == 0 {
+        "Reserved (0.0.0.0/8)"
+    } else if first_octet <= 126 {
+        "A"
+    } else if first_octet == 127 {
+        "Loopback (127.0.0.0/8)"
+    } else if first_octet <= 191 {
+        "B"
+    } else if first_octet <= 223 {
+        "C"
+    } else if first_octet <= 239 {
+        "D (Multicast)"
+    } else if first_octet <= 255 {
+        "E (Reserved)"
+    } else {
+        "Unknown"
+    }
+}
+
+pub fn calculate_subnet_raw(ip_raw: u64, cidr: u64) -> SubnetInfo fails { SubnetError } {
+    if ip_raw > 0xFFFF_FFFFu64 {
+        fail SubnetError.InvalidIpv4 { input: "$ip_raw" }
+    }
+    if cidr > 32 {
+        fail SubnetError.InvalidMask { input: "/$cidr" }
+    }
+    let mask_raw = cidr_to_mask_raw(cidr)
+    let wildcard_raw = (mask_raw ^ 0xFFFF_FFFFu64) & 0xFFFF_FFFFu64
+    let network_raw = ip_raw & mask_raw
+    let broadcast_raw = if cidr == 32 { network_raw } else { (network_raw | wildcard_raw) & 0xFFFF_FFFFu64 }
+
+    let host_bits = 32 - cidr
+    let total_hosts: u64 = 1u64 << host_bits
+    let network_address = format_ipv4(network_raw)
+    let broadcast_address = format_ipv4(broadcast_raw)
+
+    let usable_hosts: u64 = 0
+    let first_host = ""
+    let last_host = ""
+    if cidr == 32 {
+        usable_hosts = 1
+        first_host = network_address.clone()
+        last_host = network_address.clone()
+    } else if cidr == 31 {
+        // RFC 3021 point-to-point links: both addresses usable
+        usable_hosts = 2
+        first_host = network_address.clone()
+        last_host = broadcast_address.clone()
+    } else {
+        usable_hosts = total_hosts - 2
+        first_host = format_ipv4(network_raw + 1)
+        last_host = format_ipv4(broadcast_raw - 1)
+    }
+
+    let first_octet = (ip_raw >> 24) & 0xFF
+    SubnetInfo {
+        ip_raw,
+        ip_address: format_ipv4(ip_raw),
+        cidr,
+        subnet_mask: format_ipv4(mask_raw),
+        wildcard_mask: format_ipv4(wildcard_raw),
+        network_raw,
+        network_address,
+        broadcast_raw,
+        broadcast_address,
+        first_host,
+        last_host,
+        total_hosts,
+        usable_hosts,
+        ip_class: classify_ipv4(first_octet),
+        ip_decimal_padded: format_ipv4_padded_columns(ip_raw),
+        ip_binary: format_ipv4_binary(ip_raw),
+        network_decimal_padded: format_ipv4_padded_columns(network_raw),
+        network_binary: format_ipv4_binary(network_raw),
+        subnet_mask_decimal_padded: format_ipv4_padded_columns(mask_raw),
+        subnet_mask_binary: format_ipv4_binary(mask_raw),
+    }
+}
+
+pub fn calculate_subnet(ip_input: str, mask_or_cidr: str) -> SubnetInfo fails { SubnetError } {
+    let ip_raw = parse_ipv4(ip_input)?
+    let cidr = parse_mask_or_cidr(mask_or_cidr)?
+    calculate_subnet_raw(ip_raw, cidr)?
+}
+
+pub fn check_subnet_membership(ip_input: str, target_subnet: str) -> SubnetCheck fails { SubnetError } {
+    let ip_raw = parse_ipv4(ip_input)?
+    let trimmed_target = target_subnet.trim()
+    if trimmed_target.is_empty() {
+        fail SubnetError.EmptyInput
+    }
+
+    let target_net_str = ""
+    let target_cidr: u64 = 0
+    if trimmed_target.contains("/") {
+        let parts = trimmed_target.split("/")
+        if parts.len() != 2 {
+            fail SubnetError.InvalidMask { input: trimmed_target }
+        }
+        target_net_str = parts[0].trim()
+        let mask_arg = "/${parts[1].trim()}"
+        target_cidr = parse_mask_or_cidr(mask_arg)?
+    } else if trimmed_target.contains(" ") {
+        let parts = trimmed_target.split(" ")
+        let non_empty: Vec<str> = []
+        for p in parts {
+            let t = p.trim()
+            if !t.is_empty() {
+                non_empty.push(t)
+            }
+        }
+        if non_empty.len() != 2 {
+            fail SubnetError.InvalidMask { input: trimmed_target }
+        }
+        target_net_str = non_empty[0].clone()
+        target_cidr = parse_mask_or_cidr(non_empty[1])?
+    } else {
+        fail SubnetError.InvalidMask { input: trimmed_target }
+    }
+
+    let target_info = calculate_subnet_raw(parse_ipv4(target_net_str)?, target_cidr)?
+    let mask_raw = cidr_to_mask_raw(target_cidr)
+    let in_subnet = (ip_raw & mask_raw) == target_info.network_raw
+
+    SubnetCheck {
+        is_within_subnet: in_subnet,
+        ip_address: format_ipv4(ip_raw),
+        target_network_input: target_net_str,
+        target_cidr,
+        target_network_address: target_info.network_address,
+        target_broadcast_address: target_info.broadcast_address,
+        target_subnet_mask: target_info.subnet_mask,
+    }
+}
+
+pub fn render_subnet_report(info: SubnetInfo) -> str {
+    let out = ""
+    out.push("Subnet Calculation (${info.ip_address}/${info.cidr})\n")
+    out.push("  Network Address   : ${info.network_address}\n")
+    out.push("  Broadcast Address : ${info.broadcast_address}\n")
+    out.push("  Subnet Mask       : ${info.subnet_mask}\n")
+    out.push("  Wildcard Mask     : ${info.wildcard_mask}\n")
+    out.push("  IP Class          : ${info.ip_class}\n")
+    out.push("  Total / Usable    : ${info.total_hosts} total (${info.usable_hosts} usable)\n")
+    out.push("  Host Range        : ${info.first_host} - ${info.last_host}\n")
+    out.push("  IP Decimal        : ${info.ip_decimal_padded}\n")
+    out.push("  IP Binary         : ${info.ip_binary}\n")
+    out.push("  Network Decimal   : ${info.network_decimal_padded}\n")
+    out.push("  Network Binary    : ${info.network_binary}\n")
+    out.push("  Mask Decimal      : ${info.subnet_mask_decimal_padded}\n")
+    out.push("  Mask Binary       : ${info.subnet_mask_binary}\n")
+    out
+}

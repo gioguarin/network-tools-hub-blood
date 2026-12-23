@@ -1,0 +1,11 @@
+Package {
+    name: "net_hub"
+    version: "0.1.0"
+    entry: "net_hub.main"
+    deps: [
+        Dep { name: "md", source: .Blood }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  blood-verify:
+    name: Check, Lint, Test & Build (Blood v0.0.19)
+    runs-on: ubuntu-24.04
+    env:
+      BLOOD_VERSION: "0.0.19"
+      BLOOD_LINUX_X64_SHA256: "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8"
+      BLOOD_CPU: "generic"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install verified Blood v0.0.19 toolchain
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/blood-dl" "$HOME/.blood"
+          ARCHIVE="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${ARCHIVE}" \
+            -o "$RUNNER_TEMP/blood-dl/${ARCHIVE}"
+          echo "${BLOOD_LINUX_X64_SHA256}  $RUNNER_TEMP/blood-dl/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/blood-dl/${ARCHIVE}" -C "$HOME/.blood"
+          echo "$HOME/.blood" >> "$GITHUB_PATH"
+          "$HOME/.blood/blood" --version
+
+      - name: Fetch locked packages
+        run: blood pkg fetch
+
+      - name: Load store & check types/ownership
+        run: |
+          blood load .
+          blood check
+
+      - name: Run linter
+        run: blood lint *.blood
+
+      - name: Run fixtures, property tests, and bounded model checker
+        run: blood test
+
+      - name: Build native release binary & smoke test
+        run: |
+          mkdir -p target
+          blood build net_hub.main -o target/net_hub
+          ./target/net_hub demo
+          ./target/net_hub subnet 10.20.30.41 255.255.255.254
+          ./target/net_hub md docs/START_HERE.md ./docs ./vault

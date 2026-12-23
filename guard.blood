@@ -1,0 +1,410 @@
+namespace net_hub
+
+pub const MAX_HOSTNAME_LEN: u64 = 253
+pub const MAX_BGP_CMD_LEN: u64 = 300
+pub const DEFAULT_MAX_OUTPUT_LINES: u64 = 2000
+
+@derive(Eq, Show)
+pub enum GuardError {
+    Empty
+    TooLong
+    ControlChar
+    LeadingDash
+    BlockedScheme { pub scheme: str }
+    InvalidUrl { pub reason: str }
+    InvalidHost { pub host: str }
+    InvalidPrefix { pub value: str }
+    DisallowedRouteServer { pub host: str }
+    DisallowedBgpCommand { pub cmd: str }
+}
+
+pub fn has_control_byte(s: str) -> bool {
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b < 32 || b == 127 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_whitespace_byte(s: str) -> bool {
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn is_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+pub fn is_valid_rfc1123_hostname(host: str) -> bool {
+    let n = host.len()
+    if n == 0 || n > MAX_HOSTNAME_LEN {
+        return false
+    }
+    let labels = host.split(".")
+    for label in labels {
+        let ln = label.len()
+        if ln == 0 || ln > 63 {
+            return false
+        }
+        if !is_alnum(label.byte(0)) || !is_alnum(label.byte(ln - 1)) {
+            return false
+        }
+        for i in 0..ln {
+            let b: u8 = label.byte(i)
+            if !is_alnum(b) && b != '-' {
+                return false
+            }
+        }
+    }
+    true
+}
+
+priv fn is_valid_hextet(seg: str) -> bool {
+    let n = seg.len()
+    if n == 0 || n > 4 {
+        return false
+    }
+    for i in 0..n {
+        if !is_hex(seg.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn is_valid_ipv6(ip: str) -> bool {
+    let n = ip.len()
+    if n < 2 || n > 45 || !ip.contains(":") || ip.contains(":::") {
+        return false
+    }
+    let halves = ip.split("::")
+    if halves.len() > 2 {
+        return false
+    }
+    if halves.len() == 1 {
+        let groups = ip.split(":")
+        if groups.len() != 8 {
+            return false
+        }
+        for g in groups {
+            if !is_valid_hextet(g) {
+                return false
+            }
+        }
+        return true
+    }
+    let left_raw = halves[0]
+    let right_raw = halves[1]
+    let left_count: u64 = 0
+    if !left_raw.is_empty() {
+        let left_groups = left_raw.split(":")
+        for g in left_groups {
+            if !is_valid_hextet(g) {
+                return false
+            }
+            left_count += 1
+        }
+    }
+    let right_count: u64 = 0
+    if !right_raw.is_empty() {
+        let right_groups = right_raw.split(":")
+        for g in right_groups {
+            if !is_valid_hextet(g) {
+                return false
+            }
+            right_count += 1
+        }
+    }
+    (left_count + right_count) < 8
+}
+
+pub fn is_valid_ipv4(ip: str) -> bool {
+    (try { parse_ipv4(ip)? }) is .Ok(_)
+}
+
+pub fn validate_host(raw: str) -> str fails { GuardError } {
+    if has_control_byte(raw) {
+        fail GuardError.ControlChar
+    }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail GuardError.Empty
+    }
+    if trimmed.len() > MAX_HOSTNAME_LEN {
+        fail GuardError.TooLong
+    }
+    if trimmed.starts_with("-") {
+        fail GuardError.LeadingDash
+    }
+    if has_whitespace_byte(trimmed) {
+        fail GuardError.InvalidHost { host: trimmed }
+    }
+    if is_valid_ipv4(trimmed) || is_valid_ipv6(trimmed) || is_valid_rfc1123_hostname(trimmed) {
+        return trimmed
+    }
+    fail GuardError.InvalidHost { host: trimmed }
+}
+
+priv fn parse_bounded_uint(raw: str, max_val: u64) -> Option<u64> {
+    let n = raw.len()
+    if n == 0 || n > 3 {
+        return .None
+    }
+    if n > 1 && raw.byte(0) == '0' {
+        return .None
+    }
+    let acc: u64 = 0
+    for i in 0..n {
+        let b: u8 = raw.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        let d: u8 = b - '0'
+        acc = acc * 10 + d.to_u64()
+    }
+    if acc > max_val {
+        return .None
+    }
+    .Some(acc)
+}
+
+pub fn validate_ip_or_prefix(raw: str, version: u8) -> str fails { GuardError } {
+    if has_control_byte(raw) {
+        fail GuardError.ControlChar
+    }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail GuardError.Empty
+    }
+    if trimmed.starts_with("-") {
+        fail GuardError.LeadingDash
+    }
+    if has_whitespace_byte(trimmed) {
+        fail GuardError.InvalidPrefix { value: trimmed }
+    }
+    let parts = trimmed.split("/")
+    if parts.len() > 2 {
+        fail GuardError.InvalidPrefix { value: trimmed }
+    }
+    let ip_part = parts[0]
+    let ip_ok = if version == 4 { is_valid_ipv4(ip_part) } else { is_valid_ipv6(ip_part) }
+    if !ip_ok {
+        fail GuardError.InvalidPrefix { value: trimmed }
+    }
+    if parts.len() == 2 {
+        let max_p: u64 = if version == 4 { 32 } else { 128 }
+        if parse_bounded_uint(parts[1], max_p) is .None {
+            fail GuardError.InvalidPrefix { value: trimmed }
+        }
+    }
+    trimmed
+}
+
+/// Strictly allows http:// and https:// URLs only (blocks file:, smb:, ms-msdt:, javascript:).
+pub fn validate_external_url(raw: str) -> str fails { GuardError } {
+    if has_control_byte(raw) {
+        fail GuardError.ControlChar
+    }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail GuardError.Empty
+    }
+    if has_whitespace_byte(trimmed) {
+        fail GuardError.InvalidUrl { reason: "whitespace not allowed in URL" }
+    }
+    let colon_pos = try {
+        trimmed.find(":")?
+    } catch {
+        NotFound {} => fail GuardError.InvalidUrl { reason: "missing URI scheme" }
+    }
+    if colon_pos == 0 {
+        fail GuardError.InvalidUrl { reason: "empty URI scheme" }
+    }
+    let scheme = ascii_lower("${trimmed[..colon_pos]}")
+    if scheme != "https" && scheme != "http" {
+        fail GuardError.BlockedScheme { scheme }
+    }
+    let after_colon = "${trimmed[(colon_pos + 1)..]}"
+    if !after_colon.starts_with("//") {
+        fail GuardError.InvalidUrl { reason: "missing // authority" }
+    }
+    let rest = "${after_colon[2..]}"
+    if rest.is_empty() {
+        fail GuardError.InvalidUrl { reason: "missing host" }
+    }
+    let host_end: u64 = rest.len()
+    for i in 0..rest.len() {
+        let b: u8 = rest.byte(i)
+        if b == '/' || b == '?' || b == '#' {
+            host_end = i
+            break
+        }
+    }
+    let authority = "${rest[..host_end]}"
+    if authority.is_empty() || authority.contains("@") {
+        fail GuardError.InvalidUrl { reason: "empty or credentialed authority" }
+    }
+    let host_only = if authority.starts_with("[") {
+        let close = try {
+            authority.find("]")?
+        } catch {
+            NotFound {} => fail GuardError.InvalidUrl { reason: "unclosed IPv6 bracket" }
+        }
+        "${authority[1..close]}"
+    } else if authority.contains(":") {
+        let parts = authority.split(":")
+        if parts.len() != 2 || parse_bounded_uint_port(parts[1]) is .None {
+            fail GuardError.InvalidUrl { reason: "invalid port" }
+        }
+        parts[0].clone()
+    } else {
+        authority
+    }
+    let _ = validate_host(host_only)?
+    trimmed
+}
+
+priv fn parse_bounded_uint_port(raw: str) -> Option<u64> {
+    let n = raw.len()
+    if n == 0 || n > 5 {
+        return .None
+    }
+    let acc: u64 = 0
+    for i in 0..n {
+        let b: u8 = raw.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        let d: u8 = b - '0'
+        acc = acc * 10 + d.to_u64()
+    }
+    if acc == 0 || acc > 65535 {
+        return .None
+    }
+    .Some(acc)
+}
+
+pub fn clamp_ping_count(count: i64) -> u64 {
+    if count < 1 {
+        1
+    } else if count > 20 {
+        20
+    } else {
+        count.to_u64()
+    }
+}
+
+pub fn validate_route_server_host(raw: str) -> str fails { GuardError } {
+    let safe = ascii_lower(validate_host(raw)?)
+    if safe != "route-server.he.net" {
+        fail GuardError.DisallowedRouteServer { host: safe }
+    }
+    safe
+}
+
+priv fn collapse_ascii_spaces(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let prev_space = false
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == ' ' || b == '\t' {
+            if !prev_space {
+                out.push_byte(' ')
+                prev_space = true
+            }
+        } else {
+            out.push_byte(b)
+            prev_space = false
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Validates read-only BGP route-server commands; blocks CRLF injection and arbitrary Cisco CLI commands.
+pub fn validate_bgp_command(raw: str) -> str fails { GuardError } {
+    if has_control_byte(raw) {
+        fail GuardError.ControlChar
+    }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail GuardError.Empty
+    }
+    if trimmed.len() > MAX_BGP_CMD_LEN {
+        fail GuardError.TooLong
+    }
+    let norm = collapse_ascii_spaces(trimmed)
+    if norm == "?"
+        || norm == "show ip bgp summary"
+        || norm == "show ipv6 bgp summary"
+        || norm == "show bgp neighbors"
+        || norm == "show ip bgp neighbors"
+        || norm == "show ipv6 bgp neighbors" {
+        return norm
+    }
+    if norm.starts_with("show ip bgp ") {
+        let target = validate_ip_or_prefix("${norm[12..]}", 4)?
+        return "show ip bgp $target"
+    }
+    if norm.starts_with("show ipv6 bgp ") {
+        let target = validate_ip_or_prefix("${norm[14..]}", 6)?
+        return "show ipv6 bgp $target"
+    }
+    if norm.starts_with("show ip route ") {
+        let target = validate_ip_or_prefix("${norm[14..]}", 4)?
+        return "show ip route $target"
+    }
+    if norm.starts_with("show ipv6 route ") {
+        let target = validate_ip_or_prefix("${norm[16..]}", 6)?
+        return "show ipv6 route $target"
+    }
+    if norm.starts_with("traceroute ") {
+        let target = validate_host("${norm[11..]}")?
+        return "traceroute $target"
+    }
+    if norm.starts_with("ping ") {
+        let target = validate_host("${norm[5..]}")?
+        return "ping $target"
+    }
+    fail GuardError.DisallowedBgpCommand { cmd: norm }
+}
+
+pub fn append_capped_lines(existing: str, chunk: str, max_lines: u64) -> str {
+    let combined = "$existing$chunk"
+    if max_lines == 0 {
+        return ""
+    }
+    let lines = combined.split("\n")
+    if lines.len() <= max_lines {
+        return combined
+    }
+    let start = lines.len() - max_lines
+    let kept: Vec<str> = []
+    for i in start..lines.len() {
+        kept.push(lines[i].clone())
+    }
+    std.text.join(kept, "\n")
+}
